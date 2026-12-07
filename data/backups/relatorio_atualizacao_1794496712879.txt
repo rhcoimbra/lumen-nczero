@@ -1,0 +1,4 @@
+AUDIT MED 1.2.0 — atualização do banco em 2026-11-12T15:18:32.879Z
+Backup prévio: C:\audit_med\data\backups\audit_med_2026-11-12_12-18-32_antes-atualizacao.db
+
+Migração 5: V1.2: usuários, sessões, permissões e lixeira de contas

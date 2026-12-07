@@ -1,0 +1,4 @@
+AUDIT MED 2.4.0 — atualização do banco em 2026-12-07T12:37:52.735Z
+Backup prévio: C:\audit_med\data\backups\audit_med_2026-12-07_09-37-52_antes-atualizacao.db
+
+Migração 17: v2.4: memória por código de material ou medicamento

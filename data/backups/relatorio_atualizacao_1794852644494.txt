@@ -1,0 +1,5 @@
+AUDIT MED 1.8.0 — atualização do banco em 2026-11-16T18:10:44.494Z
+Backup prévio: C:\audit_med\data\backups\audit_med_2026-11-16_15-10-44_antes-atualizacao.db
+
+Migração 12: v1.8: tipo de produto padronizado e importação por seleção
+  - 20 grupo(s) de conta receberam o tipo de produto padronizado

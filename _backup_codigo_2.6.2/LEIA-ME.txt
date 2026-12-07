@@ -1,0 +1,183 @@
+LUMEN - NC ZERO 2.6.2 (antigo AUDIT MED) - Auditoria de contas hospitalares
+=================================================================
+
+INSTALAR ESTA ATUALIZACAO (quem ja usa a V1.0)
+1. Feche o AUDIT MED (Ctrl+C na janela do servidor).
+2. Extraia este ZIP em uma pasta temporaria (ex.: Area de Trabalho).
+3. De dois cliques em INSTALAR_ATUALIZACAO.bat.
+4. Arraste para a janela a pasta atual do AUDIT MED e pressione Enter.
+   - O instalador cria uma copia completa da pasta (AUDIT_MED_backup_data) ao lado dela.
+   - As pastas data, uploads e node_modules NAO sao alteradas.
+5. Inicie com run.bat. Na primeira vez a janela mostra:
+   - o backup do banco criado em data\backups (marcado "antes-atualizacao");
+   - as correcoes aplicadas aos dados.
+6. No navegador (http://127.0.0.1:8765), pressione Ctrl+F5.
+7. Na primeira abertura da versao 1.2 aparece a tela "Primeiro acesso":
+   crie o usuario ADMINISTRADOR (nome.sobrenome e senha). Guarde essa senha.
+   Depois cadastre os demais usuarios em Administracao > Usuarios.
+
+ABRIR O SISTEMA PELO CMD
+   cd /d C:\audit_med
+   npm start
+   (deixe a janela aberta; para encerrar: Ctrl+C e depois S)
+
+NOVIDADES DA VERSAO 2.5.0
+- Menu "Indicadores de Eficiencia" (tempos e prazos) separado dos
+  "Indicadores financeiros". Prazo do setor: 24 horas corridas, sem sabado,
+  domingo e feriado. Demais etapas: 4 horas no expediente.
+- Cadastro de feriados e logomarca em Configuracoes.
+- Relatorio mensal de NCs (PDF e Excel) e Apresentacao semanal (so gestao).
+- Excel dos indicadores com as 5 datas do fluxo.
+- Em Usuarios: categorias coordenadas e novas permissoes.
+
+VERSAO 2.4.1
+- "Taxas" passa a se chamar "Diarias e Taxas"; novos tipos Pacotes e OPME.
+- Materiais e Medicamentos seguem a classificacao do relatorio; o aviso de
+  titulos trocados fica discreto.
+
+VERSAO 2.4
+- Le o novo modelo de PDF da conta (S.P.Data) e o CSV da consulta.
+  PDF e CSV atualizam a mesma conta sem duplicar itens.
+- Separa materiais e medicamentos quando vem juntos; a correcao feita na
+  conta ("E medicamento" / "E material") fica guardada pelo codigo.
+- Observa quando os titulos Materiais e Medicamentos parecem trocados.
+
+NOVIDADES DA VERSAO 2.3
+- O fluxo fala com cada perfil: cada etapa diz de quem e a vez ("Sua vez",
+  "Com a auditoria", "Com o setor") e o que fazer agora.
+- Novos perfis Gestor assistencial e Gestor administrativo: acompanham as NCs
+  dos setores marcados no cadastro e cobram pelo WhatsApp; nao corrigem.
+- O perfil Gestor passa a se chamar Gestao financeira (mesmas permissoes).
+
+NOVIDADES DA VERSAO 2.2
+- NOVO VISUAL LUMEN: o sistema passa a se chamar "Lumen - NC Zero" na tela.
+  Pasta, endereco e banco continuam os mesmos.
+- Menu claro em 3 grupos; Administracao vira uma entrada so, com abas.
+- Topo com busca (Ctrl K), botao Importar conta e sino de atencao.
+- Inicio com sugestao de por onde comecar e o sol da fila de hoje.
+- Conta com trilha do processo e coluna de dias a esquerda.
+- Indicadores com frase-resumo e comparacao com o periodo anterior.
+- Nenhuma funcao foi retirada.
+
+NOVIDADES DA VERSAO 2.1.1
+- Tipos de item (Materiais, Medicamentos, Taxas...) em blocos com destaque,
+  valor e situacao, que abrem e fecham.
+- Contas antigas recebem as datas automaticamente na primeira inicializacao.
+- Se ja houver outro AUDIT MED aberto, a janela avisa e nao inicia.
+
+NOVIDADES DA VERSAO 2.1
+- CONTA POR DATA: a conta abre organizada pela data do lancamento (dia mais
+  recente primeiro), depois tipo de item e item. "Por setor de uso" volta a
+  visao anterior.
+- AUDITAR LANCAMENTOS DO DIA: botao em cada dia. "Auditar conta completa"
+  e o antigo "Concluir auditoria desta conta".
+- LANCAMENTO RETROATIVO: item novo num dia ja auditado aparece destacado na
+  conta e na fila da etapa 1.
+- Contas ja importadas recebem as datas na proxima reimportacao do PDF.
+
+NOVIDADES DA VERSAO 2.0
+- Primeira versao preparada para o servidor da intranet (Ubuntu + Nginx).
+  O roteiro da TI esta no README.md.
+- No Windows nada muda: continua em http://127.0.0.1:8765 com npm start.
+
+NOVIDADES DA VERSAO 1.9
+- PDF DA CONTA: agora le os codigos com digito (ex.: 7844262.1). Contas que
+  antes davam "Divergencia" entre a soma dos itens e o total do PDF podem ser
+  importadas normalmente.
+- CONFERENCIA POR BLOCO: a tela de importacao confere cada bloco do PDF com o
+  subtotal impresso e mostra qual bloco nao fechou, se houver.
+- NUTRICAO CLINICA: novo tipo de produto.
+- ADMINISTRACAO > SETORES DE USO E GRUPOS: revise os nomes que vem do PDF.
+  Na primeira abertura, os setores de uso das contas ja importadas aparecem
+  "a revisar". De um nome padrao (ex.: "U.T.I" -> "UTI") ou confirme como estao.
+
+NOVIDADES DA VERSAO 1.8
+- IMPORTAR CONTA (PDF): depois de "Analisar arquivo", marque os tipos de item
+  que entram (Materiais, Medicamentos, Honorarios, Taxas, Exames). Todos vem
+  desmarcados. A conta mostra "Importacao parcial" quando ficou algo de fora;
+  para incluir depois, use "Importar outros tipos".
+- TIPO DE PRODUTO: o grupo do PDF e convertido para um tipo padronizado.
+- INDICADORES: botao R$ / Qtde; clique em uma barra para filtrar as demais;
+  filtros de periodo (padrao: mes atual), convenio e situacao; lista das NCs
+  e "Exportar Excel".
+- EXCLUIR NC: lixeira na linha da NC (etapas 2 a 5 e na conta). Administrador
+  exclui direto; Auditor solicita e o gestor autoriza.
+- SETOR: ao clicar em "Enviar para validacao" abre a "Descricao breve"
+  (opcional ate o limite; obrigatoria acima dele, como antes).
+
+NOVIDADES DA VERSAO 1.7
+- INICIO: primeira tela depois do login, com o resumo do dia de cada perfil.
+- EDUCACAO CONTINUADA: guia do sistema e 5 leituras com quiz de 3 perguntas.
+  Com 2 acertos a leitura fica registrada ("Li e compreendi"). Gestor e
+  Administrador veem a adesao por setor e por pessoa.
+- WHATSAPP: na etapa 3 (Em correcao), botao "WhatsApp" em cada NC e
+  "Enviar resumo ao gestor". Abre o WhatsApp do computador com a mensagem
+  pronta (sem nome de paciente). Precisa de internet no computador.
+- CADASTRE em Administracao > Setores o Responsavel e o WhatsApp de cada setor.
+- PREENCHA em Administracao > Configuracoes > Numeros de convenio a glosa
+  inicial, a glosa final, o prazo de recebimento e o periodo (aparecem nas leituras).
+
+ROTINA DIARIA (VERSAO 1.6) - O FLUXO EM 5 ETAPAS
+Menu da auditoria: Fluxo, Contas, Indicadores e Administracao.
+No topo do Fluxo fica a barra com as etapas e as quantidades:
+ 1. AUDITAR: contas com itens pendentes. Importe o PDF (se o Registro ja
+    existir, so os itens novos entram). Abra a conta:
+    - "Gerar NC" na linha do item (categoria e nome do profissional que
+      gerou sao obrigatorios; em "Outro", informe qual; "Registrado por"
+      e automatico);
+    - "Lancar item nao cobrado": item e NC de cobranca ausente juntos;
+    - "Concluir auditoria desta conta": itens sem NC viram Auditado.
+ 2. A ENCAMINHAR: marque as NCs e clique "Encaminhar selecionadas".
+ 3. EM CORRECAO: o setor corrige e envia pela propria linha.
+ 4. A VALIDAR: Validar, Devolver ou Glosar na propria linha.
+ 5. CONCLUIDAS: solucionadas e glosadas.
+O setor usa o menu "Minhas NCs". Acima do valor configurado (padrao
+R$ 150,00) o setor precisa justificar com o minimo de caracteres configurado
+(padrao 50); o anexo e opcional. Os dois valores ficam em
+Administracao > Configuracoes.
+
+ESQUECEU A SENHA
+- Outro usuario com permissao de gerenciar usuarios redefine em Administracao > Usuarios > Senha.
+- Se o UNICO administrador esquecer a senha, restaure o backup "antes-atualizacao"
+  ou fale com o suporte do sistema (nao ha recuperacao por e-mail nesta versao).
+
+Instalacao manual (alternativa ao instalador): copie server.js, package.json,
+run.bat e as pastas src, public, seed e tests para a pasta do AUDIT MED.
+Nunca substitua data, uploads ou node_modules.
+
+BACKUP E RESTAURACAO
+- A cada inicializacao o banco e copiado para data\backups (ficam os 30 mais recentes).
+- Para restaurar: feche o sistema, copie o arquivo desejado de data\backups para
+  data\audit_med.db (substituindo) e apague data\audit_med.db-wal e data\audit_med.db-shm.
+
+TESTES AUTOMATICOS
+- Na pasta do sistema: npm test  (deve terminar com "fail 0").
+- Opcional: AUDIT_PDF, AUDIT_PDF_UTI e AUDIT_PDF_PED apontam PDFs reais de conta
+  para testar a leitura (sem eles, esses testes sao pulados).
+
+ESTRUTURA DO CODIGO
+server.js            inicia o sistema
+src\app.js           monta banco, backup, atualizacoes e rotas
+src\util.js          valores, numero do atendimento, datas e prazos (horario de Brasilia)
+src\domain.js        regras: situacao da conta, filas, transicoes das ocorrencias
+src\migrations.js    atualizacoes numeradas do banco (nunca editar as ja publicadas)
+src\backup.js        backup automatico
+src\auth.js          usuarios, senhas, sessoes e catalogo de permissoes
+src\access.js        o que cada usuario enxerga (setores) e ocultacao de valores
+src\routes\assist.js      pendencias assistenciais
+src\routes\deletions.js   exclusao de NC/pendencia com autorizacao
+src\education.js     conteudo da educacao continuada (guias, leituras e quiz)
+src\routes\education.js  leituras, quiz, adesao e tela de inicio
+src\routes\analytics.js  indicadores com filtros e exportacao em Excel
+src\catalog.js       padronizacao de setores de uso e grupos
+src\routes\catalog.js    tela de setores de uso e grupos
+src\import\          leitura do PDF (SPData) e do Excel
+src\routes\          rotas da API (contas e itens, ocorrencias, importacao, demais)
+public\              interface
+tests\               testes automaticos
+
+LIMITES DESTA VERSAO
+Roda em um computador (127.0.0.1). Ainda sem vinculo automatico com o cadastro
+de referencia (Fase 3) e os indicadores ainda somam cobranca indevida e ausente (Fase 4).
+O uso em rede (varios computadores) sera liberado apos a validacao.
+Nao utilizar com dados reais em rede antes da validacao de seguranca, LGPD, TI e Juridico.

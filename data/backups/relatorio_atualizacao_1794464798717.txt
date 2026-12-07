@@ -1,0 +1,14 @@
+AUDIT MED 1.1.0 — atualização do banco em 2026-11-12T06:26:38.717Z
+Backup prévio: C:\audit_med\data\backups\audit_med_2026-11-12_03-26-38_antes-atualizacao.db
+
+Migração 1: Estrutura base da V1.0
+Migração 2: Campos da V1.1: Registro/Guia, pendências pós-auditoria, importação sem duplicidade
+Migração 3: Correção de valores gravados com erro de conversão (V1.0)
+  - Item #137 (SONDA FOLEY 2 VIAS N 12 LATEX): R$ 69.000,00 → R$ 690,00; total da conta recalculado
+  - Ocorrência #2: valor faturado 4239.00 → 42.39 (estava 100x maior)
+  - Ocorrência #3: valor faturado 8452.00 → 845.20 (estava 10x maior)
+  - Item #4: situação ajustada para "Auditado com NC" (possui ocorrência vinculada)
+  - Item #25: situação ajustada para "Auditado com NC" (possui ocorrência vinculada)
+  - Item #69: situação ajustada para "Auditado com NC" (possui ocorrência vinculada)
+Migração 4: Atendimento pelo Registro (PDF) e sem zeros à esquerda
+  - Conta #1: atendimento 2691030 → 28929 (Registro do PDF; Guia 2691030 guardada à parte)

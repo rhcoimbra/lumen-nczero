@@ -1,0 +1,8 @@
+AUDIT MED 2.5.0 — atualização do banco em 2026-12-07T16:00:13.344Z
+Backup prévio: C:\audit_med\data\backups\audit_med_2026-12-07_13-00-13_antes-atualizacao.db
+
+Migração 19: v2.5.0: feriados, painel gerencial, categorias por usuário e modo do prazo do setor
+  - Cadastro de feriados criado: 45 feriados e pontos facultativos de 2026 a 2028 (nacionais, Maranhão e São Luís). Carnaval e Corpus Christi entram desativados.
+  - Prazo do setor passa a contar 24 horas de relógio, sem sábados, domingos e feriados (antes: horas dentro do expediente). NCs já encaminhadas mantêm o prazo gravado.
+  - Permissão "Painel gerencial de NCs" concedida a 1 usuário(s) (administradores e gestão financeira).
+  - Permissão "Relatório mensal de NCs" concedida a 2 usuário(s) (quem já via indicadores ou respondia NCs).

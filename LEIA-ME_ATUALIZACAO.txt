@@ -1,0 +1,31 @@
+AUDIT MED - ATUALIZAÇÃO: FILAS DE CONTAS
+
+Esta atualização organiza o fluxo em três áreas:
+1. Contas para auditar
+2. Contas em correção
+3. Contas auditadas
+
+REGRAS:
+- A conta aparece em 'Contas para auditar' enquanto estiver aguardando ou em execução de auditoria.
+- Ao encaminhar uma ocorrência ao setor, a conta passa para 'Contas em correção'.
+- A conta permanece nessa fila enquanto houver ocorrência encaminhada, em tratamento, aguardando reauditoria ou devolvida.
+- Quando todas as ocorrências estiverem resolvidas/classificadas como glosa e todos os itens da conta estiverem auditados, a conta passa para 'Contas auditadas'.
+- A liberação para faturamento continua sendo uma ação própria, separada da conclusão da auditoria.
+- O menu 'Central de pendências' permanece disponível para acompanhamento individual das ocorrências.
+
+INSTALAÇÃO SEGURA:
+1. Encerre o AUDIT MED (Ctrl+C na janela do terminal).
+2. Faça uma cópia de segurança da pasta atual.
+3. Extraia este ZIP em uma pasta temporária.
+4. Copie o arquivo server.js para a pasta principal do AUDIT MED, substituindo o existente.
+5. Substitua a pasta public inteira pela pasta public desta atualização.
+6. NÃO substitua nem exclua as pastas data, uploads ou node_modules. Assim, o banco de dados e os anexos existentes serão preservados.
+7. Inicie novamente com run.bat ou npm start.
+8. No navegador, pressione Ctrl+F5 para atualizar a interface.
+
+VALIDAÇÃO REALIZADA:
+- Verificação de sintaxe do server.js e public/app.js.
+- Inicialização local do servidor usando cópia descartável do banco fornecido.
+- Teste das três consultas de fila (auditoria, correção e auditadas) e carregamento da página inicial.
+
+Observação: protótipo local. Esta atualização não implementa autenticação ou controles de acesso para produção.

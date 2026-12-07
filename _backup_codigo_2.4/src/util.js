@@ -1,0 +1,167 @@
+'use strict';
+// Utilitários de valores, textos e datas do AUDIT MED.
+
+/**
+ * Converte valores digitados ou importados em número.
+ * Aceita: 10.5 (número), "10.50", "10,50", "1.234,56", "1,234.56", "R$ 1.234,56".
+ * Regra: quando houver ponto e vírgula, o último separador é o decimal.
+ * Com apenas vírgula, a vírgula é decimal. Com apenas um ponto, o ponto é decimal.
+ * Com vários pontos e nenhuma vírgula, os pontos são separadores de milhar.
+ */
+function parseNumber(v, d = 0) {
+  if (v === undefined || v === null || v === '') return d;
+  if (typeof v === 'number') return Number.isFinite(v) ? v : d;
+  let s = String(v).trim().replace(/\s/g, '').replace(/^R\$/i, '');
+  if (!s) return d;
+  const lastDot = s.lastIndexOf('.'), lastComma = s.lastIndexOf(',');
+  if (lastDot >= 0 && lastComma >= 0) {
+    if (lastComma > lastDot) s = s.replace(/\./g, '').replace(',', '.');
+    else s = s.replace(/,/g, '');
+  } else if (lastComma >= 0) {
+    s = s.replace(/\./g, '').replace(/,/g, (m, i) => (i === lastComma ? '.' : ''));
+  } else if ((s.match(/\./g) || []).length > 1) {
+    s = s.replace(/\./g, '');
+  }
+  const n = Number(s);
+  return Number.isFinite(n) ? n : d;
+}
+
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+/** Número do atendimento: sem espaços e, quando só tem dígitos, sem zeros à esquerda. */
+function normalizeAttendance(v) {
+  const s = String(v ?? '').trim().replace(/\s+/g, '');
+  if (/^\d+$/.test(s)) return s.replace(/^0+(?=\d)/, '');
+  return s;
+}
+
+// ---------- Datas ----------
+// O banco guarda instantes em UTC no formato 'AAAA-MM-DD HH:MM:SS'.
+// Os cálculos de expediente usam o fuso do hospital (Brasília, UTC-03:00, sem horário de verão desde 2019),
+// independentemente do fuso configurado no computador.
+const TZ_OFFSET_MIN = -180;
+
+const toDbString = (d) => d.toISOString().slice(0, 19).replace('T', ' ');
+const nowDb = () => toDbString(new Date());
+const fromDbString = (s) => (s ? new Date(String(s).replace(' ', 'T') + 'Z') : null);
+
+// "Relógio local" representado como Date cujos campos UTC são a hora de Brasília.
+const toLocalClock = (d) => new Date(d.getTime() + TZ_OFFSET_MIN * 60000);
+const fromLocalClock = (d) => new Date(d.getTime() - TZ_OFFSET_MIN * 60000);
+
+function parseCalendar(cfg) {
+  const days = new Set(String(cfg.workdays || '').split(',').map((x) => Number(x)).filter(Boolean));
+  const [sh, sm] = String(cfg.work_start || '08:00').split(':').map(Number);
+  const [eh, em] = String(cfg.work_end || '18:00').split(':').map(Number);
+  const start = sh * 60 + sm, end = eh * 60 + em;
+  if (!(end > start)) throw Error('O horário final do expediente deve ser posterior ao inicial.');
+  if (!days.size) throw Error('Selecione ao menos um dia de funcionamento.');
+  const holidays = new Set(String(cfg.holidays || '').split(/[,;\n]/).map((x) => x.trim()).filter(Boolean));
+  return { days, start, end, holidays };
+}
+
+function dayWindow(localDayStartMs, cal) {
+  const day = new Date(localDayStartMs);
+  const ds = day.toISOString().slice(0, 10);
+  const wd = day.getUTCDay() || 7;
+  if (!cal.days.has(wd) || cal.holidays.has(ds)) return null;
+  return { a: localDayStartMs + cal.start * 60000, b: localDayStartMs + cal.end * 60000 };
+}
+
+/** Soma minutos úteis a partir de um instante (Date). Retorna Date (UTC). */
+function businessDue(start, minutes, cfg) {
+  const cal = parseCalendar(cfg);
+  let t = toLocalClock(new Date(start)).getTime();
+  let left = Math.max(0, Math.round(Number(minutes) || 0));
+  if (left === 0) return fromLocalClock(new Date(t));
+  let dayStart = Math.floor(t / 86400000) * 86400000;
+  for (let i = 0; i < 3700; i++) {
+    const w = dayWindow(dayStart, cal);
+    if (w) {
+      const from = Math.max(t, w.a);
+      if (from < w.b) {
+        const avail = (w.b - from) / 60000;
+        if (avail >= left) return fromLocalClock(new Date(from + left * 60000));
+        left -= avail;
+      }
+    }
+    dayStart += 86400000;
+    t = dayStart;
+  }
+  throw Error('Não foi possível calcular o prazo com o calendário configurado.');
+}
+
+/** Minutos úteis entre dois instantes (Date). */
+function businessMinutesBetween(start, end, cfg) {
+  const cal = parseCalendar(cfg);
+  const s = toLocalClock(new Date(start)).getTime(), e = toLocalClock(new Date(end)).getTime();
+  if (!(e > s)) return 0;
+  let total = 0;
+  for (let dayStart = Math.floor(s / 86400000) * 86400000, i = 0; dayStart < e && i < 3700; dayStart += 86400000, i++) {
+    const w = dayWindow(dayStart, cal);
+    if (!w) continue;
+    const lo = Math.max(s, w.a), hi = Math.min(e, w.b);
+    if (hi > lo) total += (hi - lo) / 60000;
+  }
+  return Math.round(total);
+}
+
+/**
+ * Chave de um item importado do PDF: identifica o mesmo lançamento entre exportações da mesma conta.
+ * Lançamentos idênticos na mesma conta são diferenciados pela ordem de ocorrência (1ª, 2ª...).
+ */
+function pdfItemKeys(items, withDate = false) {
+  const crypto = require('crypto');
+  const seen = {};
+  return items.map((it) => {
+    // 2.4: novo PDF e CSV usam os mesmos códigos do sistema do hospital: a chave ("pdf3:") é código + data/hora + quantidade,
+    // sem grupo, setor ou descrição, para que os dois formatos atualizem a mesma conta sem duplicar.
+    if (it.key_v3) {
+      const base = [it.code || '', it.item_date || '', it.item_time || '', Number(it.quantity || 0).toFixed(4)].join('|').toUpperCase();
+      seen['v3|' + base] = (seen['v3|' + base] || 0) + 1;
+      return 'pdf3:' + crypto.createHash('sha1').update(base + '|' + seen['v3|' + base]).digest('hex');
+    }
+    const parts = [it.group || '', it.usage_sector || '', it.code || '', it.description || '', Number(it.quantity || 0).toFixed(4), Number(it.billed_unit_value || 0).toFixed(4)];
+    // 2.1: a chave nova ("pdf2:") inclui a data e a hora do lançamento; a antiga ("pdf:") segue valendo para reconhecer itens importados antes.
+    if (withDate) parts.push(it.item_date || '', it.item_time || '');
+    const base = parts.join('|').toUpperCase();
+    seen[base] = (seen[base] || 0) + 1;
+    return (withDate ? 'pdf2:' : 'pdf:') + crypto.createHash('sha1').update(base + '|' + seen[base]).digest('hex');
+  });
+}
+
+/** Data no formato AAAA-MM-DD (aceita DD/MM/AAAA e AAAA-MM-DD). Retorna '' se não reconhecer. */
+function toIsoDate(v) {
+  const s = String(v ?? '').trim();
+  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  return '';
+}
+
+/** Tipo de produto padronizado a partir do nome do grupo da conta (de-para da importação). */
+const PRODUCT_TYPES = ['Materiais', 'Medicamentos', 'Honorários', 'Taxas', 'Exames', 'Nutrição Clínica', 'Outros'];
+function productType(groupName) {
+  const norm = (v) => String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const full = norm(groupName), sub = full.includes(' / ') ? full.split(' / ').slice(1).join(' / ') : full;
+  if (/recursos complementares|exame|patologia|laborat|imagem|radiolog/.test(full)) return 'Exames';
+  if (/nutri|dieta/.test(sub)) return 'Nutrição Clínica';
+  if (/solu|medicament/.test(sub) && !/^materia/.test(sub)) return 'Medicamentos';
+  if (/materia|opme|ortese|protese/.test(sub)) return 'Materiais';
+  if (/honorar|servicos profissionais|procediment/.test(full)) return 'Honorários';
+  if (/diaria|taxa|servicos hospitalares|pacote/.test(full)) return 'Taxas';
+  return 'Outros';
+}
+/** Preenche o tipo dos grupos que ainda não têm (grupos novos criados por importação ou lançamento manual). */
+function typeGroups(h) {
+  for (const g of h.all("SELECT id,name FROM groups_catalog WHERE COALESCE(product_type,'')=''"))
+    h.run('UPDATE groups_catalog SET product_type=? WHERE id=?', productType(g.name), g.id);
+}
+
+module.exports = { PRODUCT_TYPES, productType, typeGroups,
+  toIsoDate,
+  pdfItemKeys,
+  parseNumber, round2, normalizeAttendance, TZ_OFFSET_MIN,
+  toDbString, nowDb, fromDbString, businessDue, businessMinutesBetween, parseCalendar,
+};

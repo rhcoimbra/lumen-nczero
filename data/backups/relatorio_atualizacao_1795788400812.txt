@@ -1,0 +1,5 @@
+AUDIT MED 2.1.0 — atualização do banco em 2026-11-27T14:06:40.812Z
+Backup prévio: C:\audit_med\data\backups\audit_med_2026-11-27_11-06-40_antes-atualizacao.db
+
+Migração 14: v2.1: data do lançamento dos itens e auditoria por dia
+  - Itens passam a guardar a data (e a hora, em materiais e medicamentos) do lançamento; contas já importadas recebem as datas na próxima reimportação do PDF

@@ -1,0 +1,7 @@
+AUDIT MED 1.7.0 — atualização do banco em 2026-11-14T18:30:23.118Z
+Backup prévio: C:\audit_med\data\backups\audit_med_2026-11-14_15-30-23_antes-atualizacao.db
+
+Migração 11: V1.7: Educação continuada, responsável e WhatsApp por setor, números de convênio
+  - Educação continuada: guia por perfil, 5 leituras com quiz e registro de leitura
+  - Setores: campos de responsável e WhatsApp
+  - Configurações: números de convênio para o quadro "No nosso hospital"

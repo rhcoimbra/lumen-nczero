@@ -1,0 +1,5 @@
+AUDIT MED 1.5.0 — atualização do banco em 2026-11-12T21:12:39.857Z
+Backup prévio: C:\audit_med\data\backups\audit_med_2026-11-12_18-12-39_antes-atualizacao.db
+
+Migração 8: V1.5: registro único de NC (gravidade e local no prontuário), áreas Assistência/Apoio, conversão das pendências assistenciais
+  - Permissões assistenciais separadas removidas: a assistência responde as NCs com a permissão "Responder NCs dos seus setores"

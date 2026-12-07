@@ -1,0 +1,5 @@
+AUDIT MED 1.6.1 — atualização do banco em 2026-11-13T23:17:59.527Z
+Backup prévio: C:\audit_med\data\backups\audit_med_2026-11-13_20-17-59_antes-atualizacao.db
+
+Migração 10: V1.6.1: categoria "Outro" com descrição (Fisioterapia, Psicologia e Nutrição na lista)
+  - Categorias do profissional: Enfermagem, Médico, Farmácia, Fisioterapia, Psicologia, Nutrição e Outro (com descrição)

@@ -1,0 +1,6 @@
+AUDIT MED 1.9.0 — atualização do banco em 2026-11-16T19:32:58.603Z
+Backup prévio: C:\audit_med\data\backups\audit_med_2026-11-16_16-32-58_antes-atualizacao.db
+
+Migração 13: v1.9: padronização de setores de uso e grupos; tipo Nutrição Clínica
+  - 3 setor(es) de uso das contas importadas entraram no cadastro para revisão
+  - 0 grupo(s) reclassificado(s) pelo de-para (Nutrição Clínica)

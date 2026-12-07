@@ -1,0 +1,5 @@
+AUDIT MED 1.4.0 — atualização do banco em 2026-11-12T20:32:59.070Z
+Backup prévio: C:\audit_med\data\backups\audit_med_2026-11-12_17-32-59_antes-atualizacao.db
+
+Migração 7: V1.4: modalidade da conta, exclusão de NC com autorização, pendências assistenciais
+  - Usuário arlindo.lopes: novas permissões ncs.delete, ncs.delete.approve, assist.audit, assist.respond

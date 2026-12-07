@@ -1,0 +1,5 @@
+AUDIT MED 1.6.0 — atualização do banco em 2026-11-13T19:38:44.777Z
+Backup prévio: C:\audit_med\data\backups\audit_med_2026-11-13_16-38-44_antes-atualizacao.db
+
+Migração 9: V1.6: fluxo em 5 etapas, categoria do profissional, limite da justificativa configurável
+  - Regra de justificativa configurável: valor R$ 150,00 e mínimo de 50 caracteres (Administração › Configurações)

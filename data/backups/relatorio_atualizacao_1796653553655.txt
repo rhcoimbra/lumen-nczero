@@ -1,0 +1,6 @@
+AUDIT MED 2.4.1 — atualização do banco em 2026-12-07T14:25:53.654Z
+Backup prévio: C:\audit_med\data\backups\audit_med_2026-12-07_11-25-53_antes-atualizacao.db
+
+Migração 18: v2.4.1: tipos Diárias e Taxas, Pacotes e OPME
+  - Tipo "Taxas" renomeado para "Diárias e Taxas" em 3 grupo(s).
+  - 1 grupo(s) de OPME passaram para o tipo OPME.

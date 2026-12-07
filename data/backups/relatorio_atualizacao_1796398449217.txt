@@ -1,0 +1,6 @@
+AUDIT MED 2.3.0 — atualização do banco em 2026-12-04T15:34:09.217Z
+Backup prévio: C:\audit_med\data\backups\audit_med_2026-12-04_12-34-08_antes-atualizacao.db
+
+Migração 15: v2.1.1: datas dos lançamentos nas contas já importadas
+  - Datas preenchidas: 1393 item(ns) em 4 conta(s), relendo os PDFs guardados. Itens que não estão no último PDF da conta seguem como "Sem data de lançamento".
+Migração 16: v2.3: perfil Gestor passa a se chamar Gestão financeira

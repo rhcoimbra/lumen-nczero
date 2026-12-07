@@ -1,0 +1,19 @@
+{
+  "name": "audit-med",
+  "version": "2.4.0",
+  "private": true,
+  "description": "AUDIT MED - auditoria pré-faturamento de contas hospitalares",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning server.js",
+    "migrate": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning scripts/migrate.js",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-concurrency=1 tests/*.test.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "xlsx": "^0.18.5",
+    "pdfjs-dist": "3.11.174"
+  }
+}
