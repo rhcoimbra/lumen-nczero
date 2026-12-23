@@ -5,15 +5,18 @@ const { ncScope } = require('../access');
 const { buildTimelines, median } = require('../timeline');
 
 /** Tipo do auditor pela categoria profissional do cadastro de usuários (2.6.5). */
+const normName = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+/** Mapa nome normalizado (sem maiúsculas, acentos e espaços extras) → { name (do cadastro), type }. */
 function auditorTypes(h) {
   const m = new Map();
   for (const u of h.all('SELECT full_name,categories FROM users')) {
     let c = [];
     try { c = JSON.parse(u.categories || '[]'); } catch { c = []; }
-    m.set(u.full_name, c.includes('Enfermagem') ? 'Enfermeiros' : c.includes('Médico') ? 'Médicos' : 'Outros');
+    m.set(normName(u.full_name), { name: u.full_name, type: c.includes('Enfermagem') ? 'Enfermeiros' : c.includes('Médico') ? 'Médicos' : 'Outros' });
   }
   return m;
 }
+const typeOf = (types, name) => types.get(normName(name))?.type || 'Outros';
 const ATYPES = ['Enfermeiros', 'Médicos', 'Outros'];
 const TYPE_KEY = { enfermeiros: 'Enfermeiros', medicos: 'Médicos', outros: 'Outros' };
 
@@ -38,7 +41,7 @@ module.exports = function auditoriaRoutes(app, { h, err, auth, settings: setting
     const rows = h.all(`SELECT n.id,n.created_by,n.sector,n.severity,n.status,n.potential_value,n.created_at,n.account_item_id,a.insurer
       FROM nonconformities n JOIN accounts a ON a.id=n.account_id WHERE a.deleted_at=''${sql.length ? ' AND ' + sql.join(' AND ') : ''}`, ...params);
     const atype = TYPE_KEY[String(q.atype || '').toLowerCase()] || '';
-    const list = rows.filter((n) => (!atype || (types.get(n.created_by) || 'Outros') === atype) && (full || n.created_by === user.full_name));
+    const list = rows.filter((n) => (!atype || typeOf(types, n.created_by) === atype) && (full || normName(n.created_by) === normName(user.full_name)));
     const cfg = settingsFn();
     const tl = buildTimelines(h, list, cfg);
     const limit = Number(cfg.validation_hours || 4) * 60;
@@ -56,8 +59,8 @@ module.exports = function auditoriaRoutes(app, { h, err, auth, settings: setting
     const now = Date.now();
     const by = new Map();
     for (const n of list) {
-      const k = n.created_by || 'Não informado';
-      if (!by.has(k)) by.set(k, { auditor: k, type: types.get(k) || 'Outros', qty: 0, value: 0, sectors: new Set(), insurers: new Set(), days: new Set(), last: '',
+      const k = normName(n.created_by) || 'não informado';
+      if (!by.has(k)) by.set(k, { auditor: types.get(k)?.name || n.created_by || 'Não informado', type: typeOf(types, n.created_by), qty: 0, value: 0, sectors: new Set(), insurers: new Set(), days: new Set(), last: '',
         solved_qty: 0, solved_value: 0, glosa_qty: 0, glosa_value: 0, pend_qty: 0, pend_value: 0, valid_qty: 0, valid_value: 0, returned: 0, del_req: 0, high: 0, items: new Set(),
         a_min: [], v_min: [], v_late: 0, v_total: 0, month: {} });
       const x = by.get(k), t = tl.get(n.id) || {}, v = Number(n.potential_value || 0);
@@ -79,7 +82,7 @@ module.exports = function auditoriaRoutes(app, { h, err, auth, settings: setting
     const total = { qty: 0, value: 0, solved_qty: 0, solved_value: 0, pend_qty: 0, pend_value: 0, valid_qty: 0, valid_value: 0, glosa_qty: 0, glosa_value: 0 };
     const sectorsAll = new Set();
     const out = [...by.values()].map((x) => {
-      const items = (audited.get(x.auditor) || 0) + x.items.size;
+      const items = [...audited].filter(([nm]) => normName(nm) === normName(x.auditor)).reduce((t, [, v]) => t + v, 0) + x.items.size;
       const o = {
         auditor: x.auditor, type: x.type, qty: x.qty, value: Math.round(x.value * 100) / 100, sectors: x.sectors.size, sector_list: [...x.sectors].sort(), insurers: x.insurers.size,
         solved_qty: x.solved_qty, solved_value: x.solved_value, glosa_qty: x.glosa_qty, glosa_value: x.glosa_value, pend_qty: x.pend_qty, pend_value: x.pend_value, valid_qty: x.valid_qty, valid_value: x.valid_value,
@@ -150,3 +153,5 @@ module.exports = function auditoriaRoutes(app, { h, err, auth, settings: setting
 };
 module.exports.auditorTypes = auditorTypes;
 module.exports.TYPE_KEY = TYPE_KEY;
+module.exports.normName = normName;
+module.exports.typeOf = typeOf;

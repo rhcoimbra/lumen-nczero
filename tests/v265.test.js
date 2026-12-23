@@ -41,6 +41,11 @@ test('2.6.5: NC proporcional (unitário vem de total ÷ qtd), detalhe com data/q
     assert.equal((await A('GET', '/api/analytics?atype=enfermeiros')).body.kpis.qty, 2);
     assert.equal((await A('GET', '/api/analytics?atype=outros')).body.kpis.qty, 0);
     assert.equal((await A('GET', '/api/analytics?auditor=' + encodeURIComponent('Ana Admin'))).body.kpis.qty, 2);
+    // nome da NC em outra caixa/acentuação ainda casa com o cadastro
+    s.h.run("UPDATE nonconformities SET created_by='ANA  ADMIN' WHERE id=?", nc2);
+    assert.equal((await A('GET', '/api/analytics?atype=enfermeiros')).body.kpis.qty, 2);
+    assert.equal((await A('GET', '/api/auditoria/eficiencia')).body.rows.length, 1);
+    s.h.run("UPDATE nonconformities SET created_by='Ana Admin' WHERE id=?", nc2);
     const x = await A('GET', '/api/analytics/export?atype=enfermeiros');
     const wb = XLSX.read(x.body.base64, { type: 'base64' });
     assert.equal(XLSX.utils.sheet_to_json(wb.Sheets.NCs)[0]['Registrada por'], 'Ana Admin');

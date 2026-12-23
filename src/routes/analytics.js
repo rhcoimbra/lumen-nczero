@@ -4,7 +4,7 @@ const { nowDb, typeGroups, PRODUCT_TYPES } = require('../util');
 const { NC_CLOSED } = require('../domain');
 const { ncScope } = require('../access');
 const { buildTimelines, brDateTime } = require('../timeline');
-const { auditorTypes, TYPE_KEY } = require('./auditoria');
+const { auditorTypes, typeOf, TYPE_KEY } = require('./auditoria');
 
 /** Indicadores dinâmicos (1.8): cinco visões em quantidade e R$, com filtros cruzados. */
 module.exports = function analyticsRoutes(app, { h, err, auth, settings: settingsFn }) {
@@ -40,7 +40,12 @@ module.exports = function analyticsRoutes(app, { h, err, auth, settings: setting
     if (isDate(q.to)) { sql.push('n.created_at<?'); params.push(utcStart(q.to, 1)); }
     if (q.insurer) { sql.push('a.insurer=?'); params.push(String(q.insurer)); }
     const at = TYPE_KEY[String(q.atype || '').toLowerCase()];
-    if (at) { const tm = auditorTypes(h); const names = [...tm].filter(([, t]) => t === at).map(([nm]) => nm); sql.push(at === 'Outros' ? `(n.created_by IS NULL OR n.created_by='' OR n.created_by NOT IN (SELECT full_name FROM users WHERE categories LIKE '%Enfermagem%' OR categories LIKE '%Médico%')${names.length ? ` OR n.created_by IN (${names.map(() => '?').join(',')})` : ''})` : (names.length ? `n.created_by IN (${names.map(() => '?').join(',')})` : '0=1')); if (at === 'Outros') { if (names.length) params.push(...names); } else params.push(...names); }
+    if (at) {
+      // 2.6.5: o tipo vem do cadastro do usuário, comparando o nome sem diferenciar maiúsculas, acentos e espaços extras.
+      const tm = auditorTypes(h);
+      const names = h.all("SELECT DISTINCT created_by v FROM nonconformities").map((r) => r.v).filter((nm) => typeOf(tm, nm) === at);
+      sql.push(names.length ? `n.created_by IN (${names.map(() => '?').join(',')})` : '0=1'); params.push(...names);
+    }
     if (STATUS[q.status]) { sql.push(`n.status IN (${STATUS[q.status].list.map(() => '?').join(',')})`); params.push(...STATUS[q.status].list); }
     for (const [k, dm] of Object.entries(DIMS)) {
       if (k === skip || !q[k]) continue;
