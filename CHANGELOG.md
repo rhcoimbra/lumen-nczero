@@ -1,5 +1,12 @@
 # Lumen · NC Zero (antigo AUDIT MED) — histórico de versões
 
+## 2.6.5 — 23/12/2026 (devolutiva da auditoria: NC com mais informação, dias no setor, indicador por auditor e Eficiência da auditoria)
+- **Gerar NC pede a quantidade da NC** (padrão = quantidade do item) e o valor é **proporcional** (unitário × quantidade da NC). Quando o item foi importado só com o total (unitário zerado), o unitário é calculado por total ÷ quantidade. NCs antigas mantêm o valor que já tinham.
+- **Card da NC na visão do setor** com 8 campos: Atendimento, Situação, Quantidade NC (com "de N do item"), Data NC (com hora), Lançamento do item (data e hora), Prazo, Valor unit. e Valor total. Auditoria e Gestão financeira mantêm o card de 4 campos.
+- **Minhas NCs / NCs dos setores** ganha a coluna de dias no mesmo padrão da conta do paciente ("Todos os dias" + um bloco por dia, com NCs, valor e "N de M corrigidas"). Os dias seguem a **data de lançamento do item**; um botão troca para **data de registro da NC** (a escolha fica guardada no navegador). Há legenda explicando a data. Gestores com vários setores também têm "Por setor". A lista mostra "Qtd. NC · lançado · NC · unit.".
+- **Indicadores financeiros:** nova visão **Auditor (quem registrou)**, em quantidade e R$, e o flag **"Auditor: Todos | Enfermeiros | Médicos | Outros"** (pela categoria profissional do cadastro do usuário; sem categoria = Outros), que filtra a página, os KPIs, a lista e o Excel. O Excel traz a coluna "Registrada por".
+- **Nova guia Análise › Eficiência da auditoria:** Ranking (posição, setores, qtd., valor, participação, resolução e KPIs laterais), Prazos, Qualidade, Produtividade e Cobertura; ficha de cada auditor comparada com a média da equipe e evolução mensal; filtros de período, setor, convênio e profissão; **Exportar Excel** (uma aba por guia) e **Tela cheia / PDF** (cartaz com pódio, tabela e KPIs, com a logomarca do Natus). Quem tem a permissão "painel gerencial" vê todos; o auditor vê só a própria ficha.
+
 ## 2.6.4 — 07/12/2026 (correção da marca no menu)
 - Some a **borda escura** em volta do ícone do Lumen no menu lateral (o contorno padrão dos ícones estava sendo aplicado ao quadrado). Sem outras mudanças.
 

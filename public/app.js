@@ -163,7 +163,7 @@ const viewKind = () => (can('view.all') ? (can('audit.items') || can('ncs.workfl
 const ADMIN = [['deletions', 'Exclusões a autorizar', 'trash', 'deletions', 'ncs.delete.approve'], ['users', 'Usuários', 'shield', null, 'users.manage'], ['sectors', 'Setores', 'users', null, 'settings.manage'], ['padronizacao', 'Setores de uso e grupos', 'tag', 'catalog_review', 'settings.manage'], ['trash', 'Lixeira de contas', 'bin', 'trash', 'accounts.delete'], ['settings', 'Configurações', 'gear', null, 'settings.manage']];
 const NAV = [
   { title: 'Trabalho', items: [['inicio', 'Início', 'home', null, null], ['fluxo', 'Fluxo da auditoria', 'flow', 'flow_audit', 'view.all'], ['minhas', 'Minhas NCs', 'send', 'flow_correction', null], ['accounts', 'Contas', 'doc', null, 'view.all']] },
-  { title: 'Análise', items: [['indicators', 'Indicadores financeiros', 'chart', null, 'analytics.view'], ['eficiencia', 'Indicadores de Eficiência', 'clock', null, 'analytics.view'], ['relatorio-nc', 'Relatório mensal de NCs', 'doc', null, 'reports.nc'], ['semanal', 'Apresentação semanal', 'flow', null, 'mgmt.panel'], ['educacao', 'Educação continuada', 'book', null, null]] },
+  { title: 'Análise', items: [['indicators', 'Indicadores financeiros', 'chart', null, 'analytics.view'], ['eficiencia', 'Indicadores de Eficiência', 'clock', null, 'analytics.view'], ['audit-ef', 'Eficiência da auditoria', 'shield', null, 'analytics.view'], ['relatorio-nc', 'Relatório mensal de NCs', 'doc', null, 'reports.nc'], ['semanal', 'Apresentação semanal', 'flow', null, 'mgmt.panel'], ['educacao', 'Educação continuada', 'book', null, null]] },
   { title: 'Sistema', items: [['admin', 'Administração', 'gear', 'admin', null]] },
 ];
 const ROUTE_PERM = Object.fromEntries([...NAV.flatMap((s) => s.items), ...ADMIN].filter((i) => i[4]).map((i) => [i[0], i[4]]));
@@ -178,7 +178,7 @@ const STEPS = [
   ['validar', 'A validar', 'respostas dos setores'],
   ['concluidas', 'Concluídas', 'solucionadas e glosadas'],
 ];
-const TITLES = { inicio: ['Início', 'Lumen · NC Zero'], educacao: ['Educação continuada', 'Aprender'], fluxo: ['Fluxo da auditoria', 'Auditoria'], minhas: ['Minhas NCs', 'Setor'], accounts: ['Contas', 'Auditoria'], indicators: ['Indicadores financeiros', 'Análise'], eficiencia: ['Indicadores de Eficiência', 'Análise'], 'relatorio-nc': ['Relatório mensal de NCs', 'Análise'], semanal: ['Apresentação semanal', 'Gestão'], deletions: ['Exclusões a autorizar', 'Administração'], padronizacao: ['Setores de uso e grupos', 'Administração'], users: ['Usuários e permissões', 'Administração'], sectors: ['Setores', 'Administração'], trash: ['Lixeira de contas', 'Administração'], settings: ['Configurações', 'Administração'] };
+const TITLES = { inicio: ['Início', 'Lumen · NC Zero'], educacao: ['Educação continuada', 'Aprender'], fluxo: ['Fluxo da auditoria', 'Auditoria'], minhas: ['Minhas NCs', 'Setor'], accounts: ['Contas', 'Auditoria'], indicators: ['Indicadores financeiros', 'Análise'], eficiencia: ['Indicadores de Eficiência', 'Análise'], 'audit-ef': ['Eficiência da auditoria', 'Análise'], 'relatorio-nc': ['Relatório mensal de NCs', 'Análise'], semanal: ['Apresentação semanal', 'Gestão'], deletions: ['Exclusões a autorizar', 'Administração'], padronizacao: ['Setores de uso e grupos', 'Administração'], users: ['Usuários e permissões', 'Administração'], sectors: ['Setores', 'Administração'], trash: ['Lixeira de contas', 'Administração'], settings: ['Configurações', 'Administração'] };
 // Endereços das versões anteriores continuam funcionando.
 const LEGACY = {
   dashboard: 'inicio', items: 'fluxo/auditar', audit: 'fluxo/auditar', post_audit: 'fluxo/auditar', correction: 'accounts', completed: 'accounts',
@@ -288,6 +288,7 @@ async function render() {
     if (b === 'accounts') return await accountsPage({ flow: false });
     if (b === 'indicators') return await indicatorsPage();
     if (b === 'eficiencia') return await efficiencyPage();
+    if (b === 'audit-ef') return await auditEfPage();
     if (b === 'relatorio-nc') return await ncReportPage();
     if (b === 'semanal') return await weeklyPage();
     if (b === 'settings') return await settingsPage();
@@ -1116,25 +1117,50 @@ async function myNcsPage(tab) {
   const secs = (S.user.sectors || []).join(', ') || 'nenhum setor';
   const area = viewKind() === 'area';
   const head = { corrigir: area ? 'Em correção nas equipes' : 'A corrigir', enviadas: 'Em validação', solucionadas: 'Concluídas' }[tab];
+  const lsKey = 'lumen.ncdate.' + (S.user.username || S.user.id || '');
+  let by0 = 'launch'; try { by0 = localStorage.getItem(lsKey) === 'reg' ? 'reg' : 'launch'; } catch { /* sem armazenamento */ }
+  const R = (S.ncRail ||= { view: 'date', sel: '*', by: by0 });
+  R.multi = area || (S.user.sectors || []).length > 1; if (!R.multi) R.view = 'date'; R.by = R.by || by0; R.sel = '*';
   $('#content').innerHTML = `
   ${flowBar(tab)}${flowGuide(tab)}
   <div class="page-head slim"><div><h2>${head}</h2><p>${area ? `Setores que você acompanha: ${esc(secs)}. Você acompanha e cobra; quem corrige é a equipe do setor.` : `NCs que a auditoria encaminhou para ${esc(secs)}.${S.rule ? ` Acima de ${ruleMoney()} a justificativa é obrigatória.` : ''}`}</p></div>
     ${area && tab === 'corrigir' ? `<button class="btn wa" id="waSum">${ic('send')}Cobrar no WhatsApp</button>` : ''}</div>
-  <section class="surface">${ncFilterBar(base, F, { scope: null })}<div id="ncWrap"></div></section>`;
+  <div class="nc-layout"><aside class="surface day-rail nc-rail" aria-label="Dias das NCs">${R.multi ? segHtml('ncView', [['date', 'Por data'], ['sector', 'Por setor']], R.view) : ''}${R.view === 'date' ? `<div class="seg-cap">Agrupar os dias por</div>${segHtml('ncDateBy', [['launch', 'Lançamento do item'], ['reg', 'Registro da NC']], R.by)}<p class="rail-legend" id="railLegend"></p>` : ''}<div id="ncRail"></div></aside>
+  <section class="surface">${ncFilterBar(base, F, { scope: null })}<div id="ncWrap"></div></section></div>`;
+  const drawRail = () => {
+    $('#railLegend') && ($('#railLegend').textContent = R.by === 'launch' ? 'Os dias são a data de lançamento do item na conta.' : 'Os dias são a data em que a auditoria registrou a NC.');
+    const keyOf = (n) => (R.view === 'sector' ? n.sector || '' : ncDayKey(n, R.by));
+    const keys = [...new Set(all.map(keyOf))].sort((x, y) => R.view === 'sector' ? x.localeCompare(y) : (x === '') - (y === '') || y.localeCompare(x));
+    const fixed = (n) => !SENDABLE.includes(n.status);
+    const btn = (k, title, sub, st, cls) => `<button type="button" class="rd${R.sel === k ? ' on' : ''}" data-nsel="${esc(k)}" ${R.sel === k ? 'aria-current="true"' : ''}><span class="rd-dot ${cls}"></span><span class="rd-t"><b>${esc(title)}</b><small>${sub}</small><span class="rd-st ${cls}">${esc(st)}</span></span></button>`;
+    const stat = (list) => { const f = list.filter(fixed).length; return f === list.length ? ['Tudo corrigido', 'ok'] : [`${f} de ${list.length} ${f === 1 ? 'corrigida' : 'corrigidas'}`, 'pend']; };
+    const sumV = (list) => list.some((n) => n.potential_value == null) ? null : list.reduce((t, n) => t + Number(n.potential_value || 0), 0);
+    $('#ncRail').innerHTML = btn('*', 'Todos os ' + (R.view === 'sector' ? 'setores' : 'dias'), `${plural(all.length, 'NC', 'NCs')} · ${money(sumV(all))}`, ...stat(all)) + keys.map((k) => {
+      const list = all.filter((n) => keyOf(n) === k);
+      return btn(k, R.view === 'sector' ? k || 'Sem setor' : k ? dayName(k).replace(/\/(\d{4})$/, '') : 'Sem data de lançamento', `${plural(list.length, 'NC', 'NCs')} · ${money(sumV(list))}`, ...stat(list));
+    }).join('');
+  };
   const apply = () => {
-    const rows = base.filter((n) => ncFilterMatch(n, F));
+    drawRail();
+    const keyOf = (n) => (R.view === 'sector' ? n.sector || '' : ncDayKey(n, R.by));
+    const rows = base.filter((n) => ncFilterMatch(n, F) && (R.sel === '*' || keyOf(n) === R.sel));
     $('#fCount').textContent = `${rows.length} de ${base.length}`;
     $('#ncWrap').innerHTML = `<div class="table-wrap"><table><thead><tr><th>NC</th><th>Paciente</th><th>O que corrigir</th><th>${tab === 'solucionadas' ? 'Desfecho' : 'Prazo'}</th><th class="n"></th></tr></thead><tbody>${rows.length ? rows.map((n) => `<tr class="click" tabindex="0" data-nc="${n.id}">
       <td><b>#${n.id}</b>${n.severity ? `<span class="sub">gravidade ${esc(n.severity).toLowerCase()}</span>` : ''}${n.status === 'Devolvida' ? '<span class="tag amber" style="margin-top:4px">Devolvida</span>' : ''}</td>
       <td><span class="att-cell">${esc(n.attendance)}</span><span class="sub">${esc(n.patient)}</span></td>
-      <td>${esc(itemText(n))}<span class="sub">${esc(n.reason)}${n.record_location ? ` · local: ${esc(n.record_location)}` : ''} · gerada por ${byWho(n)}</span><span class="sub">${secTxt(n.sector, 'sm')}</span></td>
+      <td>${esc(itemText(n))}<span class="sub">${esc(n.reason)}${n.record_location ? ` · local: ${esc(n.record_location)}` : ''} · gerada por ${byWho(n)}</span><span class="sub">${secTxt(n.sector, 'sm')}</span><span class="sub nc-meta">Qtd. NC ${numf(n.quantity)} · lançado ${ncLaunch(n)} · NC ${fmtDT(n.created_at)}${ncUnitValue(n) == null ? '' : ` · unit. ${money(ncUnitValue(n))}`}</span></td>
       <td>${tab === 'solucionadas' ? tag(n.status) : deadlineCell(n)}</td>
       <td class="n">${canSend(n) ? sendButton(n) : ''}</td></tr>`).join('') : `<tr><td colspan="5"><div class="empty"><b>${tab === 'corrigir' ? 'Nenhuma NC para corrigir' : 'Nada por aqui'}</b>${tab === 'corrigir' ? 'Quando a auditoria encaminhar uma NC para o seu setor, ela aparece aqui.' : ''}</div></td></tr>`}</tbody></table></div>`;
   };
   $('#waSum')?.addEventListener('click', () => waSummaryModal(base));
+  $('#ncView')?.addEventListener('click', (e) => { const b = e.target.closest('[data-f]'); if (!b) return; R.view = b.dataset.f; R.sel = '*'; myNcsPage(tab); });
+  $('#ncDateBy')?.addEventListener('click', (e) => { const b = e.target.closest('[data-f]'); if (!b) return; R.by = b.dataset.f; R.sel = '*'; try { localStorage.setItem(lsKey, R.by); } catch { /* sem armazenamento */ } myNcsPage(tab); });
+  $('#ncRail').addEventListener('click', (e) => { const b = e.target.closest('[data-nsel]'); if (!b) return; R.sel = b.dataset.nsel; apply(); });
   wireNcFilters(F, apply);
   apply();
 }
+/** 2.6.5: dia da NC na coluna de dias — lançamento do item (padrão) ou registro da NC pela auditoria (Brasília). */
+const ncDayKey = (n, by) => (by === 'reg' ? (parseUtc(n.created_at) ? new Date(parseUtc(n.created_at).getTime() - 3 * 3600000).toISOString().slice(0, 10) : '') : n.item_date || '');
 
 const sinceDays = (days) => { if (!days) return ''; const d0 = new Date(Date.now() - 3 * 3600000); d0.setUTCHours(0, 0, 0, 0); return new Date(d0.getTime() + 3 * 3600000 - (Number(days) - 1) * 86400000).toISOString().slice(0, 19).replace('T', ' '); };
 function saveFilterModal(scope) {
@@ -1153,7 +1179,7 @@ function saveFilterModal(scope) {
 // ---------------- Indicadores (página única) ----------------
 // ---------------- Indicadores dinâmicos (1.8) ----------------
 const brToday = () => new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
-const IND_DIMS = ['sector', 'reason', 'category', 'severity', 'ptype'];
+const IND_DIMS = ['sector', 'reason', 'category', 'severity', 'ptype', 'auditor'];
 const indPreset = (k) => {
   const t = brToday();
   if (k === 'mes') return { from: t.slice(0, 8) + '01', to: t };
@@ -1161,9 +1187,9 @@ const indPreset = (k) => {
   return { from: '', to: '' };
 };
 const indPresetOf = (F) => ['mes', '30', 'tudo'].find((k) => { const p = indPreset(k); return p.from === F.from && p.to === F.to; }) || '';
-const indQuery = (F) => { const q = new URLSearchParams(); for (const k of ['from', 'to', 'insurer', 'status', ...IND_DIMS]) if (F[k]) q.set(k, F[k]); return q.toString(); };
+const indQuery = (F) => { const q = new URLSearchParams(); for (const k of ['from', 'to', 'insurer', 'status', 'atype', ...IND_DIMS]) if (F[k]) q.set(k, F[k]); return q.toString(); };
 async function indicatorsPage() {
-  const F = (S.ind ||= { metric: 'value', ...indPreset('mes'), insurer: '', status: '', sector: '', reason: '', category: '', severity: '', ptype: '' });
+  const F = (S.ind ||= { metric: 'value', ...indPreset('mes'), insurer: '', status: '', atype: '', sector: '', reason: '', category: '', severity: '', ptype: '', auditor: '' });
   const d = await api('/api/analytics?' + indQuery(F));
   const k = d.kpis, m = F.metric;
   const main = (r) => (m === 'value' ? money(r.value) : plural(r.qty, 'NC', 'NCs'));
@@ -1180,6 +1206,7 @@ async function indicatorsPage() {
   };
   const chips = [];
   if (F.insurer) chips.push(['insurer', 'Convênio', F.insurer]);
+  if (F.atype) chips.push(['atype', 'Auditores', { enfermeiros: 'Enfermeiros', medicos: 'Médicos', outros: 'Outros' }[F.atype] || F.atype]);
   if (F.status) chips.push(['status', 'Situação', d.statuses.find((x) => x.key === F.status)?.label || F.status]);
   for (const key of IND_DIMS) if (F[key]) chips.push([key, d.dims[key].label, F[key]]);
   const preset = indPresetOf(F);
@@ -1209,6 +1236,7 @@ async function indicatorsPage() {
     <label class="ind-date">até <input type="date" class="input" id="indTo" value="${esc(F.to)}"></label>
     <select class="select" id="indInsurer" aria-label="Convênio"><option value="">Todos os convênios</option>${d.insurers.map((x) => `<option ${x === F.insurer ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
     <select class="select" id="indStatus" aria-label="Situação da NC"><option value="">Todas as situações</option>${d.statuses.map((x) => `<option value="${x.key}" ${x.key === F.status ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select>
+    <div class="ind-atype"><span>Auditor: mostrar NCs registradas por</span><div class="seg" id="indAtype" role="group" aria-label="Profissão do auditor">${[['', 'Todos'], ['enfermeiros', 'Enfermeiros'], ['medicos', 'Médicos'], ['outros', 'Outros']].map(([v, l]) => `<button type="button" data-v="${v}" class="${(F.atype || '') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
   </section>
   ${chips.length ? `<div class="ind-chips"><span>Filtros ativos:</span>${chips.map(([key, l, v]) => `<button type="button" class="chipx" data-ind-clear="${key}" title="Remover este filtro">${esc(l)}: <b>${esc(v)}</b>${ic('x')}</button>`).join('')}<button type="button" class="btn sm ghost" id="indClear">Limpar filtros</button></div>` : ''}
   ${story}
@@ -1218,7 +1246,7 @@ async function indicatorsPage() {
     <div class="kpi good"><div class="kpi-l">Solucionadas</div><div class="kpi-v">${m === 'value' ? `<span class="money">${money(k.solved_value)}</span>` : k.solved_qty}</div><div class="kpi-s">${m === 'value' ? plural(k.solved_qty, 'NC', 'NCs') : money(k.solved_value)}</div>${pk ? cmp(kv(k.solved_qty, k.solved_value), kv(pk.solved_qty, pk.solved_value), false) : ''}</div>
     <div class="kpi${k.glosa_qty ? ' bad' : ''}"><div class="kpi-l">Glosadas</div><div class="kpi-v">${m === 'value' ? `<span class="money">${money(k.glosa_value)}</span>` : k.glosa_qty}</div><div class="kpi-s">${m === 'value' ? plural(k.glosa_qty, 'NC', 'NCs') : money(k.glosa_value)}</div>${pk ? cmp(kv(k.glosa_qty, k.glosa_value), kv(pk.glosa_qty, pk.glosa_value)) : ''}</div>
   </div></section>
-  <div class="ind-grid">${chart('sector', true)}${chart('reason')}${chart('ptype')}${chart('category')}${chart('severity')}</div>
+  <div class="ind-grid">${chart('sector', true)}${chart('auditor', true)}${chart('reason')}${chart('ptype')}${chart('category')}${chart('severity')}</div>
   <section class="surface"><div class="s-head"><div><h3>NCs nos filtros</h3><p>${d.rows.length < d.rows_total ? `Mostrando as ${d.rows.length} mais recentes de ${d.rows_total}. O Excel traz todas.` : plural(d.rows_total, 'NC', 'NCs')}</p></div></div>
     <div class="table-wrap"><table><thead><tr><th>NC</th><th>Atendimento</th><th>Setor responsável</th><th>Motivo e item</th><th>Quem gerou</th><th>Gravidade</th><th>Tipo</th><th>Situação</th><th class="n">Valor</th></tr></thead><tbody>${d.rows.length ? d.rows.map((n) => `<tr class="click" tabindex="0" data-nc="${n.id}"><td><b>#${n.id}</b><span class="sub">${fmtDT(n.created_at)}</span></td><td><span class="att-cell">${esc(n.attendance)}</span><span class="sub">${esc(n.insurer || '')}</span></td><td>${secTxt(n.sector)}</td><td>${esc(n.reason)}<span class="sub">${esc(n.item_description || '')}</span></td><td>${esc(catText(n) || 'Não informada')}<span class="sub">${esc(n.professional || '')}</span></td><td>${esc(n.severity || '—')}</td><td>${esc(n.product_type)}</td><td>${tag(n.status)}</td><td class="n money">${money(n.potential_value)}</td></tr>`).join('') : '<tr><td colspan="9"><div class="empty"><b>Nenhuma NC nos filtros escolhidos</b>Mude o período ou limpe os filtros.</div></td></tr>'}</tbody></table></div></section>
   <div class="note">O período considera a data em que a NC foi registrada. Valor da NC não é valor recebido.</div>`;
@@ -1229,9 +1257,10 @@ async function indicatorsPage() {
   $('#indTo').addEventListener('change', (e) => { F.to = e.target.value; again(); });
   $('#indInsurer').addEventListener('change', (e) => { F.insurer = e.target.value; again(); });
   $('#indStatus').addEventListener('change', (e) => { F.status = e.target.value; again(); });
+  $('#indAtype').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { F.atype = b.dataset.v; again(); } });
   $$('#content [data-ind-dim]').forEach((b) => b.addEventListener('click', () => { const key = b.dataset.indDim, v = b.dataset.indVal; F[key] = F[key] === v ? '' : v; again(); }));
   $$('#content [data-ind-clear]').forEach((b) => b.addEventListener('click', () => { F[b.dataset.indClear] = ''; again(); }));
-  $('#indClear')?.addEventListener('click', () => { for (const key of ['insurer', 'status', ...IND_DIMS]) F[key] = ''; again(); });
+  $('#indClear')?.addEventListener('click', () => { for (const key of ['insurer', 'status', 'atype', ...IND_DIMS]) F[key] = ''; again(); });
   $('#indXls').addEventListener('click', async () => {
     const b = $('#indXls'); b.disabled = true;
     try {
@@ -1579,19 +1608,41 @@ function renderExcelPreview(p, b64) {
   };
 }
 
+// 2.6.5: dados do item da conta e da NC (visão assistencial: card com 8 campos).
+const ncLaunch = (n) => (n.item_date ? `${n.item_date.split('-').reverse().join('/')}${n.item_time ? ' ' + n.item_time : ''}` : '—');
+const ncUnitValue = (n) => (n.potential_value != null && Number(n.quantity) > 0 ? Number(n.potential_value || 0) / Number(n.quantity) : null);
+const sectorSide = () => ['setor', 'area'].includes(viewKind());
+function ncFacts(n) {
+  const att = can('view.all') ? `<a href="#/conta/${encodeURIComponent(n.attendance)}">${esc(n.attendance)}</a>` : esc(n.attendance);
+  if (!sectorSide()) return `<div class="facts"><div><small>Atendimento</small><b>${att}</b></div><div><small>Situação</small>${tag(n.status)}</div><div><small>Prazo</small>${deadlineCell(n)}</div><div><small>Valor</small><b class="money">${money(n.potential_value)}</b></div></div>`;
+  const uv = ncUnitValue(n);
+  return `<div class="facts facts8"><div><small>Atendimento</small><b>${att}</b></div><div><small>Situação</small>${tag(n.status)}</div>
+    <div><small>Quantidade NC</small><b>${numf(n.quantity)}</b>${n.item_quantity ? `<span class="sub">de ${numf(n.item_quantity)} do item</span>` : ''}</div>
+    <div><small>Data NC</small><b>${fmtDT(n.created_at)}</b></div>
+    <div><small>Lançamento do item</small><b>${ncLaunch(n)}</b></div><div><small>Prazo</small>${deadlineCell(n)}</div>
+    <div><small>Valor unit.</small><b class="money">${uv == null ? '—' : money(uv)}</b></div><div><small>Valor total</small><b class="money">${money(n.potential_value)}</b></div></div>
+`;
+}
+
 async function ncModal(itemOrId) {
   const it = typeof itemOrId === 'object' ? itemOrId : S.account.items.find((i) => i.id === itemOrId);
   const itemId = it.id, accountId = it.account_id || S.account.account.id;
   const L = await loadLists();
   const q = Number(it?.quantity || 1);
+  const unit = Number(it?.billed_unit_value) > 0 ? Number(it.billed_unit_value) : (q > 0 ? Number(it?.billed_total_value || 0) / q : 0);
   modal('Gerar não conformidade', `<div class="facts"><div style="grid-column:1/-1"><small>Item</small><b>${esc(it?.description)}</b></div><div><small>Quantidade</small><b>${numf(q)}</b></div><div><small>Valor faturado</small><b class="money">${money(it?.billed_total_value)}</b></div><div><small>Referência</small><b class="money">${money((it?.reference_unit_value || 0) * q)}</b></div><div><small>Setor de uso</small><b>${esc(it?.usage_sector || '—')}</b></div></div>
   <form id="ncForm"><div class="grid2">${ncFieldsHtml(L, { sectorGuess: it.usage_sector })}
-    <details class="field full"><summary class="muted" style="cursor:pointer">Ajustar quantidade e valores da NC</summary><div class="grid2" style="margin-top:10px">
-      <div class="field"><label for="n4">Quantidade envolvida</label><input id="n4" name="quantity" type="number" min="0.01" step="0.01" value="${q}"></div>
-      <div class="field"><label for="n5">Valor faturado envolvido (R$)</label><input id="n5" name="billed_value" type="number" min="0" step="0.01" value="${Number(it?.billed_total_value || 0).toFixed(2)}"></div>
-      <div class="field"><label for="n6">Valor de referência (R$)</label><input id="n6" name="reference_value" type="number" min="0" step="0.01" value="${((it?.reference_unit_value || 0) * q).toFixed(2)}"></div></div></details>
+    <div class="field full nc-qty-box"><div class="grid2">
+      <div class="field"><label for="n4">Quantidade da NC *</label><input id="n4" name="quantity" type="number" min="0.01" max="${q}" step="0.01" value="${q}" required><small class="muted">O item tem ${numf(q)}. Informe só a quantidade com problema.</small></div>
+      <div class="field"><label for="n5">Valor da NC (R$)</label><input id="n5" name="billed_value" type="number" min="0" step="0.01" value="${(unit * q).toFixed(2)}"><small class="muted" id="n5h">Valor unitário ${money(unit)} × ${numf(q)} = ${money(unit * q)}</small></div>
+      <input id="n6" name="reference_value" type="hidden" value="${((it?.reference_unit_value || 0) * q).toFixed(2)}"></div></div>
   </div></form>`, { wide: true, sub: 'Salve para encaminhar depois (etapa 2) ou já encaminhe ao setor: o prazo começa no encaminhamento.', foot: ncFoot('ncForm', 'Salvar') });
   wireProfessional('n3');
+  $('#n4').addEventListener('input', () => {
+    const nq = Math.min(q, Math.max(0, Number($('#n4').value || 0)));
+    $('#n5').value = (Math.round(unit * nq * 100) / 100).toFixed(2); $('#n6').value = ((it?.reference_unit_value || 0) * nq).toFixed(2);
+    $('#n5h').textContent = `Valor unitário ${money(unit)} × ${numf(nq)} = ${money(unit * nq)}`;
+  });
   $('#ncForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const goFwd = e.submitter?.value === 'forward';
@@ -1688,7 +1739,7 @@ async function ncDetail(id) {
   ];
   modal(`Não conformidade #${n.id}`, `
     ${n.pending_deletion ? `<div class="info warn">Exclusão solicitada por ${esc(n.pending_deletion.requested_by)} em ${fmtDT(n.pending_deletion.requested_at)}: ${esc(n.pending_deletion.reason)}. Aguardando autorização.</div>` : ''}
-    <div class="facts"><div><small>Atendimento</small><b>${can('view.all') ? `<a href="#/conta/${encodeURIComponent(n.attendance)}">${esc(n.attendance)}</a>` : esc(n.attendance)}</b></div><div><small>Situação</small>${tag(n.status)}</div><div><small>Prazo</small>${deadlineCell(n)}</div><div><small>Valor</small><b class="money">${money(n.potential_value)}</b></div></div>
+    ${ncFacts(n)}
     <dl class="dl"><dt>Paciente</dt><dd>${esc(n.patient)}</dd><dt>Item</dt><dd>${esc(n.item_description || n.reference_item_name || (n.occurrence_type === 'registro' ? 'Registro no prontuário' : 'Cobrança ausente'))}</dd><dt>Tipo</dt><dd>${{ cobranca_ausente: 'Cobrança ausente', registro: 'Registro no prontuário' }[n.occurrence_type] || 'Item da conta'}</dd><dt>Motivo</dt><dd>${esc(n.reason)}</dd><dt>Setor responsável</dt><dd>${secTxt(n.sector)}${n.area ? ` <span class="tag plain">${esc(n.area)}</span>` : ''}</dd>${n.severity ? `<dt>Gravidade</dt><dd>${tag(n.severity)}</dd>` : ''}${n.record_location ? `<dt>Local no prontuário</dt><dd>${esc(n.record_location)}</dd>` : ''}<dt>Gerada por</dt><dd>${byWho(n)}</dd><dt>Registrada por</dt><dd>${esc(n.created_by || '')} · ${fmtDT(n.created_at)}</dd></dl>
     <h4 style="margin:20px 0 8px">Tratativas</h4>
     <div class="thread">${thread.map((m) => `<div class="msg ${m.cls}"><small>${esc(m.who)} · ${fmtDT(m.when)}</small><div style="white-space:pre-line">${esc(m.text)}</div>${m.file ? `<a href="/uploads/${encodeURIComponent(m.file)}" target="_blank" rel="noopener">${ic('doc')} Abrir anexo</a>` : ''}</div>`).join('')}</div>

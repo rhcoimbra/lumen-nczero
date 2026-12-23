@@ -12,7 +12,7 @@ module.exports = function ncRoutes(app, { h, d, err, settings, saveUpload, auth,
     return 'sem_prazo';
   };
   const NC_SELECT = `SELECT n.*,a.attendance,a.patient,a.audit_status account_status,
-    (SELECT lv.area FROM lookup_values lv WHERE lv.kind='sector' AND lv.value=n.sector) area,ai.description item_description,g.name group_name,ri.name reference_item_name,
+    (SELECT lv.area FROM lookup_values lv WHERE lv.kind='sector' AND lv.value=n.sector) area,ai.description item_description,ai.item_date item_date,ai.item_time item_time,ai.quantity item_quantity,ai.billed_total_value item_total_value,ai.billed_unit_value item_unit_value,g.name group_name,ri.name reference_item_name,
     COALESCE(NULLIF((SELECT g2.product_type FROM groups_catalog g2 WHERE g2.id=COALESCE(ai.group_id,n.group_id)),''),'Sem item') product_type,
     (SELECT t.response FROM treatments t WHERE t.nc_id=n.id ORDER BY t.id DESC LIMIT 1) latest_response,
     (SELECT t.attachment FROM treatments t WHERE t.nc_id=n.id ORDER BY t.id DESC LIMIT 1) latest_attachment
@@ -84,7 +84,9 @@ module.exports = function ncRoutes(app, { h, d, err, settings, saveUpload, auth,
     if (!gid && b.group) { h.run('INSERT OR IGNORE INTO groups_catalog(name) VALUES(?)', b.group); require('../util').typeGroups(h); gid = h.get('SELECT id FROM groups_catalog WHERE name=?', b.group).id; }
     const q = parseNumber(b.quantity, it ? it.quantity : 1);
     if (!(q > 0)) throw new Bad(400, 'A quantidade deve ser maior que zero.');
-    const bv = round2(parseNumber(b.billed_value, it ? it.billed_unit_value * q : 0));
+    // 2.6.5: valor unitário do item; quando só o total foi importado (unitário zerado), usa total ÷ quantidade.
+    const unitOf = it ? (Number(it.billed_unit_value) > 0 ? Number(it.billed_unit_value) : (Number(it.quantity) > 0 ? Number(it.billed_total_value || 0) / Number(it.quantity) : 0)) : 0;
+    const bv = round2(parseNumber(b.billed_value, unitOf * q));
     const rv = round2(parseNumber(b.reference_value, it ? it.reference_unit_value * q : 0));
     const pv = round2(parseNumber(b.potential_value, bv || rv));
     if (bv < 0 || rv < 0 || pv < 0) throw new Bad(400, 'Os valores não podem ser negativos.');

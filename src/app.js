@@ -130,6 +130,7 @@ async function createApp(opts = {}) {
   require('./routes/misc')(app, ctx);
   require('./routes/education')(app, ctx);
   require('./routes/analytics')(app, ctx);
+  require('./routes/auditoria')(app, ctx);
   require('./routes/gestao')(app, ctx);
   require('./routes/catalog')(app, ctx);
   app.use('/api', (req, res) => err(res, 404, 'Rota não encontrada.'));

@@ -4,6 +4,7 @@ const { nowDb, typeGroups, PRODUCT_TYPES } = require('../util');
 const { NC_CLOSED } = require('../domain');
 const { ncScope } = require('../access');
 const { buildTimelines, brDateTime } = require('../timeline');
+const { auditorTypes, TYPE_KEY } = require('./auditoria');
 
 /** Indicadores dinâmicos (1.8): cinco visões em quantidade e R$, com filtros cruzados. */
 module.exports = function analyticsRoutes(app, { h, err, auth, settings: settingsFn }) {
@@ -15,6 +16,7 @@ module.exports = function analyticsRoutes(app, { h, err, auth, settings: setting
     category: { label: 'Profissional que gerou a NC', expr: "CASE WHEN COALESCE(n.professional_category,'')='' THEN 'Não informada' ELSE n.professional_category END" },
     severity: { label: 'Gravidade', expr: "CASE WHEN COALESCE(n.severity,'')='' THEN 'Não informada' ELSE n.severity END" },
     ptype: { label: 'Tipo de produto', expr: PT },
+    auditor: { label: 'Auditor (quem registrou)', expr: "CASE WHEN COALESCE(n.created_by,'')='' THEN 'Não informado' ELSE n.created_by END" },
   };
   const STATUS = {
     encaminhar: { label: 'A encaminhar', list: ['Aberta'] },
@@ -37,6 +39,8 @@ module.exports = function analyticsRoutes(app, { h, err, auth, settings: setting
     if (isDate(q.from)) { sql.push('n.created_at>=?'); params.push(utcStart(q.from)); }
     if (isDate(q.to)) { sql.push('n.created_at<?'); params.push(utcStart(q.to, 1)); }
     if (q.insurer) { sql.push('a.insurer=?'); params.push(String(q.insurer)); }
+    const at = TYPE_KEY[String(q.atype || '').toLowerCase()];
+    if (at) { const tm = auditorTypes(h); const names = [...tm].filter(([, t]) => t === at).map(([nm]) => nm); sql.push(at === 'Outros' ? `(n.created_by IS NULL OR n.created_by='' OR n.created_by NOT IN (SELECT full_name FROM users WHERE categories LIKE '%Enfermagem%' OR categories LIKE '%Médico%')${names.length ? ` OR n.created_by IN (${names.map(() => '?').join(',')})` : ''})` : (names.length ? `n.created_by IN (${names.map(() => '?').join(',')})` : '0=1')); if (at === 'Outros') { if (names.length) params.push(...names); } else params.push(...names); }
     if (STATUS[q.status]) { sql.push(`n.status IN (${STATUS[q.status].list.map(() => '?').join(',')})`); params.push(...STATUS[q.status].list); }
     for (const [k, dm] of Object.entries(DIMS)) {
       if (k === skip || !q[k]) continue;
@@ -67,7 +71,7 @@ module.exports = function analyticsRoutes(app, { h, err, auth, settings: setting
     dims.ptype.rows.sort((x, y) => order(x.label) - order(y.label));
     return { w, kpis: k, dims };
   }
-  const listSql = (w) => `SELECT n.id,a.attendance,a.insurer,n.sector,n.reason,n.professional_category,n.professional_category_other,n.professional,n.severity,${PT} product_type,
+  const listSql = (w) => `SELECT n.id,a.attendance,a.insurer,n.sector,n.reason,n.professional_category,n.professional_category_other,n.professional,n.severity,n.created_by,n.quantity,${PT} product_type,
     COALESCE(ai.description,'') item_description,n.status,n.potential_value,n.created_at,n.sent_at,n.responded_at,n.resolved_at ${FROM}${w.sql} ORDER BY n.id DESC`;
 
   app.get('/api/analytics', requirePerm('analytics.view'), (req, res) => {
@@ -104,7 +108,7 @@ module.exports = function analyticsRoutes(app, { h, err, auth, settings: setting
       const tl = buildTimelines(h, rawRows, cfg);
       const slaMin = Number(cfg.sla_hours || 24) * 60;
       const ncs = rawRows.map((r) => ({
-        NC: r.id, Atendimento: r.attendance, 'Convênio': r.insurer, 'Setor responsável': r.sector, Motivo: r.reason,
+        NC: r.id, 'Registrada por': r.created_by || '', Atendimento: r.attendance, 'Convênio': r.insurer, 'Setor responsável': r.sector, Motivo: r.reason,
         'Profissional que gerou': r.professional_category === 'Outro' && r.professional_category_other ? `Outro: ${r.professional_category_other}` : (r.professional_category || ''),
         'Nome do profissional': r.professional || '', Gravidade: r.severity || '', 'Tipo de produto': r.product_type, Item: r.item_description,
         'Situação': statusLabel(r.status), 'Valor (R$)': Number(r.potential_value || 0),
@@ -119,7 +123,7 @@ module.exports = function analyticsRoutes(app, { h, err, auth, settings: setting
       }));
       const summary = [];
       for (const dm of Object.values(dims)) for (const r of dm.rows) summary.push({ 'Visão': dm.label, Item: r.label, Quantidade: r.qty, 'Valor (R$)': Number(r.value || 0) });
-      const filters = [['Filtro', 'Valor'], ['Período', `${req.query.from || 'início'} a ${req.query.to || 'hoje'}`], ['Convênio', req.query.insurer || 'Todos'], ['Situação', STATUS[req.query.status]?.label || 'Todas'],
+      const filters = [['Filtro', 'Valor'], ['Período', `${req.query.from || 'início'} a ${req.query.to || 'hoje'}`], ['Convênio', req.query.insurer || 'Todos'], ['Situação', STATUS[req.query.status]?.label || 'Todas'], ['Auditores (profissão)', TYPE_KEY[String(req.query.atype || '').toLowerCase()] || 'Todos'],
         ...Object.entries(DIMS).map(([k, dm]) => [dm.label, req.query[k] || 'Todos']), ['NCs', kpis.qty], ['Valor (R$)', Number(kpis.value || 0)]];
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(ncs.length ? ncs : [{ NC: 'Nenhuma NC nos filtros' }]), 'NCs');
