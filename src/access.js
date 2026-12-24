@@ -13,14 +13,24 @@ function accountScope(u, alias = 'a') {
   const s = u?.sectors || [];
   if (!s.length) return { sql: '1=0', params: [] };
   // Setor só enxerga ocorrências já encaminhadas (não vê rascunhos "Aberta" da auditoria).
-  return { sql: `EXISTS(SELECT 1 FROM nonconformities sx WHERE sx.account_id=${alias}.id AND sx.status<>'Aberta' AND sx.sector IN (${s.map(() => '?').join(',')}))`, params: [...s] };
+  const vc = u?.view_categories || [];
+  return { sql: `EXISTS(SELECT 1 FROM nonconformities sx WHERE sx.account_id=${alias}.id AND sx.status<>'Aberta' AND sx.sector IN (${s.map(() => '?').join(',')})${vc.length ? ` AND sx.professional_category IN (${vc.map(() => '?').join(',')})` : ''})`, params: [...s, ...vc] };
 }
 /** Filtro SQL de ocorrências visíveis (alias da tabela nonconformities). */
 function ncScope(u, alias = 'n') {
   if (canAll(u)) return { sql: '1=1', params: [] };
   const s = u?.sectors || [];
   if (!s.length) return { sql: '1=0', params: [] };
-  return { sql: `${alias}.status<>'Aberta' AND ${alias}.sector IN (${s.map(() => '?').join(',')})`, params: [...s] };
+  // 2.7.0: o cadastro pode limitar também as categorias de profissional que o usuário vê (vazio = todas).
+  const vc = u?.view_categories || [];
+  return { sql: `${alias}.status<>'Aberta' AND ${alias}.sector IN (${s.map(() => '?').join(',')})${vc.length ? ` AND ${alias}.professional_category IN (${vc.map(() => '?').join(',')})` : ''}`, params: [...s, ...vc] };
+}
+/** NC visível para o usuário (mesma regra do ncScope, para uma NC já carregada). */
+function canSeeNc(u, n) {
+  if (canAll(u)) return true;
+  if (n.status === 'Aberta' || !(u?.sectors || []).includes(n.sector)) return false;
+  const vc = u?.view_categories || [];
+  return !vc.length || vc.includes(n.professional_category);
 }
 
 const MONEY = ['total_billed', 'billed_unit_value', 'reference_unit_value', 'billed_total_value', 'billed_value', 'reference_value', 'potential_value', 'reference_value_item'];
@@ -39,4 +49,4 @@ function mask(u, data) {
   return strip(data);
 }
 
-module.exports = { LIVE_NC, canAll, canMoney, accountScope, ncScope, mask };
+module.exports = { LIVE_NC, canAll, canMoney, accountScope, ncScope, canSeeNc, mask };

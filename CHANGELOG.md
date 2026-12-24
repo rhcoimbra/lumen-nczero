@@ -1,5 +1,41 @@
 # Lumen · NC Zero (antigo AUDIT MED) — histórico de versões
 
+## 2.7.4 — 24/12/2026 (auditar só o setor filtrado)
+- **Conta do paciente › Por data:** com setor filtrado, o botão passa a ser **"Auditar UTI 1 de 22/12"** (ou "Auditar 2 setores de 22/12") e audita só o que está no filtro. Sem setor filtrado, continua **"Auditar lançamentos de 22/12"**.
+- **Correção (2.7.0 a 2.7.3):** com filtro de setor ligado, "Auditar lançamentos de..." mostrava a quantidade do filtro, mas auditava todos os setores do dia.
+- **Por setor:** botão **"Auditar setor ..."**, que audita o setor em todos os dias da conta; a confirmação lista os dias e as quantidades.
+- **Desfazer** logo após auditar por setor (na mensagem, por 20 segundos). Item que ganhou NC nesse meio-tempo não é alterado.
+- **Setores pendentes neste dia:** cada dia mostra os setores que faltam; clicar filtra por ele. O dia só fica "Auditado" quando todos os setores terminam.
+- **Lançado após a auditoria** passa a valer também por setor, mesmo com o dia ainda aberto.
+- **Auditar conta completa** avisa quando há filtro de setor ligado, porque audita todos os setores.
+- Escolher um setor mantém o dia selecionado. A auditoria por setor entra no histórico e nos indicadores de eficiência.
+- Banco: migração 21 (backup automático antes). Dias já auditados continuam como estão.
+
+## 2.7.3 — 24/12/2026 (acabamento visual dos filtros)
+- O filtro de **vários setores** (conta do paciente) agora tem a mesma altura, largura e seta dos demais filtros, com o texto centralizado.
+- A permissão de importação passa a se chamar **"Importar e cadastrar contas"** (sem "incluir itens").
+
+## 2.7.2 — 24/12/2026 (botão de envio em lote também no rodapé)
+- Em **A encaminhar** e **Em correção**, uma barra no rodapé da lista repete o botão **Encaminhar selecionadas** / **Enviar selecionadas para validação** e mostra quantas NCs estão marcadas (aparece só quando há seleção). O botão do topo continua.
+
+## 2.7.1 — 24/12/2026 (envio em lote também no Fluxo da auditoria › 3. Em correção)
+- A tela **Fluxo da auditoria › 3. Em correção** ganhou caixas de seleção e o botão **Enviar selecionadas para validação** (antes só existia em Minhas NCs). NC acima do limite de justificativa continua sendo enviada uma a uma.
+
+## 2.7.0 — 24/12/2026 (devolutiva: filtros, ordenação, auditor ligado ao usuário, visibilidade por categoria, editar NC, lote)
+- **Limpar filtros** em Contas, Auditar, NCs (fluxo e Minhas NCs), conta do paciente e Eficiência da auditoria.
+- **Contas:** clique no cabeçalho para ordenar (paciente, convênio, internação, progresso, total faturado; clicar de novo inverte; seta indica o sentido). Novos filtros separados **"Importação: responsável"** (quem fez a última importação/atualização, inclui "Não informado") e **"NC gerada por"**; a lista mostra "Atualizada por Fulano · data".
+- **Conta do paciente:** filtro de **setor de uso com vários setores**, valendo para "Por data" (inclusive a coluna de dias) e "Por setor"; itens em **ordem alfabética ou padrão da conta** (a escolha fica lembrada).
+- **Removido "Incluir item na conta"** de todas as telas.
+- **Auditor ligado ao usuário (corrige a duplicidade da Mylenna):** a NC passa a guardar quem registrou pelo **usuário**, não pelo texto do nome. O ranking e os filtros mostram o nome do cadastro. Administração › Usuários › **"Nomes de auditor sem cadastro"** liga nomes soltos de NCs antigas ao usuário correto. Novo campo **Profissão** no usuário define Enfermeiro/Médico/Outros no ranking.
+- **Visibilidade por usuário:** no cadastro do usuário escolha os **setores** e as **categorias de profissional** que ele vê nas NCs (vê o que está nos setores marcados E nas categorias marcadas; nada marcado = todas). Vale para quem não é da auditoria.
+- **Fluxo com o setor:** marcar NCs e **Enviar selecionadas** para validação (as que exigem justificativa são enviadas uma a uma).
+- **Anexar várias contas de uma vez:** vários PDFs/CSVs em fila, com resumo no fim (novas, atualizadas, precisam de atenção, erro).
+- **Editar NC** (em vez de excluir): quantidade, valor, motivo, descrição e gravidade. Livre antes de enviar ao setor; depois, só a auditoria; o histórico guarda antes e depois.
+- Banco: migração 20 (backup automático antes). Importações novas registram o responsável; as antigas foram preenchidas pelo histórico.
+
+## 2.6.6 — 24/12/2026 (manter todos os itens fora do último PDF)
+- Novo botão **"Manter todos os itens fora do último PDF"** no aviso amarelo da conta do paciente: pede confirmação, mantém de uma vez todos os itens que não vieram no último PDF (sem decidir um por um) e libera a conclusão da auditoria. A ação fica no histórico da conta. Remover continua item a item.
+
 ## 2.6.5 — 23/12/2026 (devolutiva da auditoria: NC com mais informação, dias no setor, indicador por auditor e Eficiência da auditoria)
 - **Gerar NC pede a quantidade da NC** (padrão = quantidade do item) e o valor é **proporcional** (unitário × quantidade da NC). Quando o item foi importado só com o total (unitário zerado), o unitário é calculado por total ÷ quantidade. NCs antigas mantêm o valor que já tinham.
 - **Card da NC na visão do setor** com 8 campos: Atendimento, Situação, Quantidade NC (com "de N do item"), Data NC (com hora), Lançamento do item (data e hora), Prazo, Valor unit. e Valor total. Auditoria e Gestão financeira mantêm o card de 4 campos.

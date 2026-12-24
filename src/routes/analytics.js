@@ -4,7 +4,7 @@ const { nowDb, typeGroups, PRODUCT_TYPES } = require('../util');
 const { NC_CLOSED } = require('../domain');
 const { ncScope } = require('../access');
 const { buildTimelines, brDateTime } = require('../timeline');
-const { auditorTypes, typeOf, TYPE_KEY } = require('./auditoria');
+const { auditorResolver, TYPE_KEY } = require('./auditoria');
 
 /** Indicadores dinâmicos (1.8): cinco visões em quantidade e R$, com filtros cruzados. */
 module.exports = function analyticsRoutes(app, { h, err, auth, settings: settingsFn }) {
@@ -16,7 +16,7 @@ module.exports = function analyticsRoutes(app, { h, err, auth, settings: setting
     category: { label: 'Profissional que gerou a NC', expr: "CASE WHEN COALESCE(n.professional_category,'')='' THEN 'Não informada' ELSE n.professional_category END" },
     severity: { label: 'Gravidade', expr: "CASE WHEN COALESCE(n.severity,'')='' THEN 'Não informada' ELSE n.severity END" },
     ptype: { label: 'Tipo de produto', expr: PT },
-    auditor: { label: 'Auditor (quem registrou)', expr: "CASE WHEN COALESCE(n.created_by,'')='' THEN 'Não informado' ELSE n.created_by END" },
+    auditor: { label: 'Auditor (quem registrou)', expr: "COALESCE((SELECT u.full_name FROM users u WHERE u.id=n.created_by_id), NULLIF(n.created_by,''), 'Não informado')" },
   };
   const STATUS = {
     encaminhar: { label: 'A encaminhar', list: ['Aberta'] },
@@ -41,10 +41,12 @@ module.exports = function analyticsRoutes(app, { h, err, auth, settings: setting
     if (q.insurer) { sql.push('a.insurer=?'); params.push(String(q.insurer)); }
     const at = TYPE_KEY[String(q.atype || '').toLowerCase()];
     if (at) {
-      // 2.6.5: o tipo vem do cadastro do usuário, comparando o nome sem diferenciar maiúsculas, acentos e espaços extras.
-      const tm = auditorTypes(h);
-      const names = h.all("SELECT DISTINCT created_by v FROM nonconformities").map((r) => r.v).filter((nm) => typeOf(tm, nm) === at);
-      sql.push(names.length ? `n.created_by IN (${names.map(() => '?').join(',')})` : '0=1'); params.push(...names);
+      // 2.7.0: o tipo vem do cadastro do usuário (profissão); a NC é ligada ao usuário, não ao texto do nome.
+      const who = auditorResolver(h);
+      const rowsT = h.all('SELECT DISTINCT created_by_id,created_by FROM nonconformities').filter((r) => who(r).type === at);
+      const ids = rowsT.filter((r) => r.created_by_id).map((r) => r.created_by_id);
+      const nms = rowsT.filter((r) => !r.created_by_id).map((r) => r.created_by);
+      sql.push(`(${[ids.length ? `n.created_by_id IN (${ids.map(() => '?').join(',')})` : '', nms.length ? `(n.created_by_id IS NULL AND n.created_by IN (${nms.map(() => '?').join(',')}))` : ''].filter(Boolean).join(' OR ') || '0=1'})`); params.push(...ids, ...nms);
     }
     if (STATUS[q.status]) { sql.push(`n.status IN (${STATUS[q.status].list.map(() => '?').join(',')})`); params.push(...STATUS[q.status].list); }
     for (const [k, dm] of Object.entries(DIMS)) {
@@ -76,7 +78,7 @@ module.exports = function analyticsRoutes(app, { h, err, auth, settings: setting
     dims.ptype.rows.sort((x, y) => order(x.label) - order(y.label));
     return { w, kpis: k, dims };
   }
-  const listSql = (w) => `SELECT n.id,a.attendance,a.insurer,n.sector,n.reason,n.professional_category,n.professional_category_other,n.professional,n.severity,n.created_by,n.quantity,${PT} product_type,
+  const listSql = (w) => `SELECT n.id,a.attendance,a.insurer,n.sector,n.reason,n.professional_category,n.professional_category_other,n.professional,n.severity,n.created_by,COALESCE((SELECT u.full_name FROM users u WHERE u.id=n.created_by_id),n.created_by) auditor_name,n.quantity,${PT} product_type,
     COALESCE(ai.description,'') item_description,n.status,n.potential_value,n.created_at,n.sent_at,n.responded_at,n.resolved_at ${FROM}${w.sql} ORDER BY n.id DESC`;
 
   app.get('/api/analytics', requirePerm('analytics.view'), (req, res) => {
@@ -113,7 +115,7 @@ module.exports = function analyticsRoutes(app, { h, err, auth, settings: setting
       const tl = buildTimelines(h, rawRows, cfg);
       const slaMin = Number(cfg.sla_hours || 24) * 60;
       const ncs = rawRows.map((r) => ({
-        NC: r.id, 'Registrada por': r.created_by || '', Atendimento: r.attendance, 'Convênio': r.insurer, 'Setor responsável': r.sector, Motivo: r.reason,
+        NC: r.id, 'Registrada por': r.auditor_name || r.created_by || '', Atendimento: r.attendance, 'Convênio': r.insurer, 'Setor responsável': r.sector, Motivo: r.reason,
         'Profissional que gerou': r.professional_category === 'Outro' && r.professional_category_other ? `Outro: ${r.professional_category_other}` : (r.professional_category || ''),
         'Nome do profissional': r.professional || '', Gravidade: r.severity || '', 'Tipo de produto': r.product_type, Item: r.item_description,
         'Situação': statusLabel(r.status), 'Valor (R$)': Number(r.potential_value || 0),

@@ -6,22 +6,24 @@ const { buildTimelines, median } = require('../timeline');
 
 /** Tipo do auditor pela categoria profissional do cadastro de usuários (2.6.5). */
 const normName = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
-/** Mapa nome normalizado (sem maiúsculas, acentos e espaços extras) → { name (do cadastro), type }. */
-function auditorTypes(h) {
-  const m = new Map();
-  for (const u of h.all('SELECT full_name,categories FROM users')) {
-    let c = [];
-    try { c = JSON.parse(u.categories || '[]'); } catch { c = []; }
-    m.set(normName(u.full_name), { name: u.full_name, type: c.includes('Enfermagem') ? 'Enfermeiros' : c.includes('Médico') ? 'Médicos' : 'Outros' });
-  }
-  return m;
+const userType = (u) => {
+  let c = []; try { c = JSON.parse(u.categories || '[]'); } catch { c = []; }
+  const p = u.profession || (c.includes('Enfermagem') ? 'Enfermagem' : c.includes('Médico') ? 'Médico' : '');
+  return p === 'Enfermagem' ? 'Enfermeiros' : p === 'Médico' ? 'Médicos' : 'Outros';
+};
+/** 2.7.0: o auditor é o usuário (pelo id gravado na NC); sem id, vale o nome sem diferenciar caixa, acentos e espaços. Mostra sempre o nome do cadastro. */
+function auditorResolver(h) {
+  const byId = new Map(), byNorm = new Map();
+  for (const u of h.all('SELECT id,full_name,categories,profession FROM users')) { const o = { key: 'u' + u.id, name: u.full_name, type: userType(u) }; byId.set(u.id, o); byNorm.set(normName(u.full_name), o); }
+  const resolve = (n) => byId.get(n.created_by_id) || byNorm.get(normName(n.created_by)) || { key: 'n:' + (normName(n.created_by) || '-'), name: n.created_by || 'Não informado', type: 'Outros' };
+  resolve.byName = (name) => byNorm.get(normName(name));
+  return resolve;
 }
-const typeOf = (types, name) => types.get(normName(name))?.type || 'Outros';
 const ATYPES = ['Enfermeiros', 'Médicos', 'Outros'];
 const TYPE_KEY = { enfermeiros: 'Enfermeiros', medicos: 'Médicos', outros: 'Outros' };
 
 /** Eficiência da auditoria (2.6.5): ranking, prazos, qualidade, produtividade e cobertura por auditor. */
-module.exports = function auditoriaRoutes(app, { h, err, auth, settings: settingsFn }) {
+module.exports = function auditoriaRoutes(app, { h, d, err, auth, settings: settingsFn }) {
   const { requirePerm } = auth;
   const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
   const utcStart = (day, plus = 0) => new Date(Date.parse(day + 'T03:00:00Z') + plus * 86400000).toISOString().slice(0, 19).replace('T', ' ');
@@ -30,7 +32,7 @@ module.exports = function auditoriaRoutes(app, { h, err, auth, settings: setting
   const SOLVED = ['Resolvida'], GLOSA = ['Encerrada como glosa'], VALID = ['Aguardando reauditoria'], OPEN_ENC = ['Aberta'], CORR = ['Encaminhada', 'Em tratamento', 'Devolvida'];
 
   function compute(q, user) {
-    const types = auditorTypes(h);
+    const who = auditorResolver(h);
     const sql = [], params = [];
     const sc = ncScope(user, 'n'); if (sc.sql !== '1=1') { sql.push(sc.sql); params.push(...sc.params); }
     if (isDate(q.from)) { sql.push('n.created_at>=?'); params.push(utcStart(q.from)); }
@@ -38,10 +40,10 @@ module.exports = function auditoriaRoutes(app, { h, err, auth, settings: setting
     if (q.insurer) { sql.push('a.insurer=?'); params.push(String(q.insurer)); }
     if (q.sector) { sql.push('n.sector=?'); params.push(String(q.sector)); }
     const full = user.permissions.includes('mgmt.panel') || user.permissions.includes('view.all') && user.permissions.includes('ncs.delete.approve');
-    const rows = h.all(`SELECT n.id,n.created_by,n.sector,n.severity,n.status,n.potential_value,n.created_at,n.account_item_id,a.insurer
+    const rows = h.all(`SELECT n.id,n.created_by,n.created_by_id,n.sector,n.severity,n.status,n.potential_value,n.created_at,n.account_item_id,a.insurer
       FROM nonconformities n JOIN accounts a ON a.id=n.account_id WHERE a.deleted_at=''${sql.length ? ' AND ' + sql.join(' AND ') : ''}`, ...params);
     const atype = TYPE_KEY[String(q.atype || '').toLowerCase()] || '';
-    const list = rows.filter((n) => (!atype || typeOf(types, n.created_by) === atype) && (full || normName(n.created_by) === normName(user.full_name)));
+    const list = rows.filter((n) => (!atype || who(n).type === atype) && (full || who(n).key === 'u' + user.id));
     const cfg = settingsFn();
     const tl = buildTimelines(h, list, cfg);
     const limit = Number(cfg.validation_hours || 4) * 60;
@@ -52,15 +54,15 @@ module.exports = function auditoriaRoutes(app, { h, err, auth, settings: setting
     if (isDate(q.to)) { evSql.push('created_at<?'); evP.push(utcStart(q.to, 1)); }
     const audited = new Map();
     const add = (name, n) => audited.set(name, (audited.get(name) || 0) + n);
-    for (const e of h.all(`SELECT entity_type,action,details,actor FROM audit_events WHERE ${evSql.join(' AND ')} AND ((entity_type='account_item' AND action='Situação de auditoria do item') OR (entity_type='account' AND action IN ('Auditoria da conta concluída','Lançamentos do dia auditados','Auditoria do dia finalizada')))`, ...evP)) {
+    for (const e of h.all(`SELECT entity_type,action,details,actor FROM audit_events WHERE ${evSql.join(' AND ')} AND ((entity_type='account_item' AND action='Situação de auditoria do item') OR (entity_type='account' AND action IN ('Auditoria da conta concluída','Lançamentos do dia auditados','Auditoria do dia finalizada','Setor auditado','Auditoria do setor desfeita')))`, ...evP)) {
       if (e.entity_type === 'account_item') add(e.actor, /→ Auditado sem NC/.test(e.details) ? 1 : 0);
-      else { const m = /(\d+) item/.exec(e.details || ''); if (m) add(e.actor, Number(m[1])); }
+      else { const m = /(\d+) item/.exec(e.details || ''); if (m) add(e.actor, Number(m[1]) * (e.action === 'Auditoria do setor desfeita' ? -1 : 1)); }
     }
     const now = Date.now();
     const by = new Map();
     for (const n of list) {
-      const k = normName(n.created_by) || 'não informado';
-      if (!by.has(k)) by.set(k, { auditor: types.get(k)?.name || n.created_by || 'Não informado', type: typeOf(types, n.created_by), qty: 0, value: 0, sectors: new Set(), insurers: new Set(), days: new Set(), last: '',
+      const w = who(n), k = w.key;
+      if (!by.has(k)) by.set(k, { auditor: w.name, type: w.type, qty: 0, value: 0, sectors: new Set(), insurers: new Set(), days: new Set(), last: '',
         solved_qty: 0, solved_value: 0, glosa_qty: 0, glosa_value: 0, pend_qty: 0, pend_value: 0, valid_qty: 0, valid_value: 0, returned: 0, del_req: 0, high: 0, items: new Set(),
         a_min: [], v_min: [], v_late: 0, v_total: 0, month: {} });
       const x = by.get(k), t = tl.get(n.id) || {}, v = Number(n.potential_value || 0);
@@ -82,7 +84,7 @@ module.exports = function auditoriaRoutes(app, { h, err, auth, settings: setting
     const total = { qty: 0, value: 0, solved_qty: 0, solved_value: 0, pend_qty: 0, pend_value: 0, valid_qty: 0, valid_value: 0, glosa_qty: 0, glosa_value: 0 };
     const sectorsAll = new Set();
     const out = [...by.values()].map((x) => {
-      const items = [...audited].filter(([nm]) => normName(nm) === normName(x.auditor)).reduce((t, [, v]) => t + v, 0) + x.items.size;
+      const items = [...audited].filter(([nm]) => (who.byName(nm)?.name || nm) === x.auditor).reduce((t, [, v]) => t + v, 0) + x.items.size;
       const o = {
         auditor: x.auditor, type: x.type, qty: x.qty, value: Math.round(x.value * 100) / 100, sectors: x.sectors.size, sector_list: [...x.sectors].sort(), insurers: x.insurers.size,
         solved_qty: x.solved_qty, solved_value: x.solved_value, glosa_qty: x.glosa_qty, glosa_value: x.glosa_value, pend_qty: x.pend_qty, pend_value: x.pend_value, valid_qty: x.valid_qty, valid_value: x.valid_value,
@@ -124,6 +126,29 @@ module.exports = function auditoriaRoutes(app, { h, err, auth, settings: setting
     };
   };
 
+  /** Nomes gravados em NCs antigas que não batem com nenhum usuário: o administrador liga cada um ao usuário certo. */
+  app.get('/api/auditoria/nomes-soltos', requirePerm('users.manage'), (req, res) => {
+    const users = h.all('SELECT id,full_name,active FROM users ORDER BY full_name');
+    const rows = h.all("SELECT created_by v,COUNT(*) n,MAX(created_at) last FROM nonconformities WHERE created_by_id IS NULL AND created_by<>'' GROUP BY created_by ORDER BY n DESC");
+    const named = new Set(users.map((u) => normName(u.full_name)));
+    const loose = rows.filter((r) => !named.has(normName(r.v))).map((r) => {
+      const nv = normName(r.v);
+      const sug = users.filter((u) => { const nu = normName(u.full_name); return nv.startsWith(nu) || nu.startsWith(nv) || nu.split(' ').slice(0, 2).join(' ') === nv.split(' ').slice(0, 2).join(' '); }).map((u) => u.id);
+      return { name: r.v, ncs: r.n, last: r.last, suggested: sug };
+    });
+    res.json({ loose, users: users.map((u) => ({ id: u.id, name: u.full_name, active: !!u.active })) });
+  });
+  app.post('/api/auditoria/nomes-soltos', requirePerm('users.manage'), (req, res) => {
+    const name = String(req.body?.name || ''), u = h.get('SELECT id,full_name FROM users WHERE id=?', Number(req.body?.user_id));
+    if (!name || !u) return err(res, 400, 'Informe o nome e o usuário.');
+    const r = h.run('UPDATE nonconformities SET created_by_id=? WHERE created_by_id IS NULL AND created_by=?', u.id, name);
+    // Nomes iguais com outra caixa/acentuação também passam para o mesmo usuário.
+    let n = Number(r.changes || 0);
+    for (const x of h.all('SELECT DISTINCT created_by v FROM nonconformities WHERE created_by_id IS NULL')) if (normName(x.v) === normName(name)) n += Number(h.run('UPDATE nonconformities SET created_by_id=? WHERE created_by_id IS NULL AND created_by=?', u.id, x.v).changes || 0);
+    d.log('user', u.id, 'Nome de auditor ligado ao usuário', `"${name}" → ${u.full_name} (${n} NC)`);
+    res.json({ ok: true, updated: n });
+  });
+
   app.get('/api/auditoria/eficiencia', requirePerm('analytics.view'), (req, res) => {
     try { res.json({ ...compute(req.query, req.user), ...filtersOf(req.user), types: ATYPES }); } catch (e) { err(res, 500, e.message); }
   });
@@ -151,7 +176,6 @@ module.exports = function auditoriaRoutes(app, { h, err, auth, settings: setting
     } catch (e) { err(res, 500, e.message); }
   });
 };
-module.exports.auditorTypes = auditorTypes;
+module.exports.auditorResolver = auditorResolver;
 module.exports.TYPE_KEY = TYPE_KEY;
 module.exports.normName = normName;
-module.exports.typeOf = typeOf;

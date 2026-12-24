@@ -470,6 +470,60 @@ const migrations = [
       return msgs;
     },
   },
+  {
+    id: 20,
+    name: 'v2.7.0: auditor ligado ao usuário, responsável pela importação, profissão e categorias que o usuário vê',
+    up(h) {
+      const msgs = [];
+      const norm = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+      addColumn(h, 'users', 'profession', "TEXT NOT NULL DEFAULT ''");
+      addColumn(h, 'users', 'view_categories', "TEXT NOT NULL DEFAULT '[]'");
+      addColumn(h, 'nonconformities', 'created_by_id', 'INTEGER');
+      addColumn(h, 'accounts', 'imported_by', "TEXT NOT NULL DEFAULT ''");
+      addColumn(h, 'accounts', 'imported_by_id', 'INTEGER');
+      addColumn(h, 'accounts', 'last_import_by', "TEXT NOT NULL DEFAULT ''");
+      addColumn(h, 'accounts', 'last_import_by_id', 'INTEGER');
+      const users = h.all('SELECT id,full_name,categories FROM users');
+      const byName = new Map(users.map((u) => [norm(u.full_name), u.id]));
+      // Profissão: quem coordena exatamente uma categoria de Enfermagem ou Médico passa a ter essa profissão.
+      let prof = 0;
+      for (const u of users) {
+        let c = []; try { c = JSON.parse(u.categories || '[]'); } catch { c = []; }
+        const v = c.includes('Enfermagem') ? 'Enfermagem' : c.includes('Médico') ? 'Médico' : '';
+        if (v) { h.run('UPDATE users SET profession=? WHERE id=?', v, u.id); prof++; }
+      }
+      let linked = 0, loose = new Set();
+      for (const r of h.all("SELECT DISTINCT created_by v FROM nonconformities WHERE created_by_id IS NULL AND created_by<>''")) {
+        const id = byName.get(norm(r.v));
+        if (id) linked += Number(h.run('UPDATE nonconformities SET created_by_id=? WHERE created_by_id IS NULL AND created_by=?', id, r.v).changes || 0);
+        else loose.add(r.v);
+      }
+      // Responsável pela importação: lido do histórico da conta (importada / atualizada por PDF ou CSV).
+      let imp = 0;
+      const ev = h.all("SELECT entity_id,action,actor FROM audit_events WHERE entity_type='account' AND action IN ('Conta importada por PDF','Conta importada por CSV','Conta atualizada por novo PDF','Conta atualizada por CSV') ORDER BY id");
+      const first = new Map(), last = new Map();
+      for (const e of ev) {
+        if (/importada/.test(e.action) && !first.has(e.entity_id)) first.set(e.entity_id, e.actor);
+        last.set(e.entity_id, e.actor);
+      }
+      for (const [id, who] of last) {
+        const f = first.get(id) || who;
+        h.run('UPDATE accounts SET imported_by=?,imported_by_id=?,last_import_by=?,last_import_by_id=? WHERE id=?', f, byName.get(norm(f)) || null, who, byName.get(norm(who)) || null, id);
+        imp++;
+      }
+      msgs.push(`NCs ligadas ao usuário que as registrou: ${linked}${loose.size ? `; ${loose.size} nome(s) de auditor sem cadastro correspondente (ligue em Administração › Nomes de auditor sem cadastro)` : ''}. Profissão preenchida para ${prof} usuário(s). Responsável pela importação lido do histórico de ${imp} conta(s).`);
+      return msgs;
+    },
+  },
+  {
+    id: 21,
+    name: 'v2.7.4: auditoria registrada por dia e setor de uso',
+    up(h) {
+      h.exec(`CREATE TABLE IF NOT EXISTS account_day_sectors(account_id INTEGER NOT NULL, day TEXT NOT NULL, sector TEXT NOT NULL, audited_at TEXT NOT NULL, audited_by TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY(account_id, day, sector))`);
+      return ['A auditoria passa a poder ser registrada por dia e setor; os dias já auditados continuam como estão'];
+    },
+  },
 ];
 
 /** Classificação inicial dos setores sem área: Apoio (farmácia, OPME, faturamento...) ou Assistência. */

@@ -97,11 +97,12 @@ async function auditEfPage() {
   <section class="surface ind-filters">${gPeriodBar(F, 'ae')}
     <select class="select" id="aeSector" aria-label="Setor"><option value="">Todos os setores</option>${d.sectors.map((x) => `<option ${x === F.sector ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
     <select class="select" id="aeInsurer" aria-label="Convênio"><option value="">Todos os convênios</option>${d.insurers.map((x) => `<option ${x === F.insurer ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
-    <div class="ind-atype"><span>Auditor:</span><div class="seg" id="aeType" role="group" aria-label="Profissão do auditor">${AE_TYPES.map(([v, l]) => `<button type="button" data-v="${v}" class="${F.atype === v ? 'on' : ''}">${l}</button>`).join('')}</div></div></section>
+    <div class="ind-atype"><span>Auditor:</span><div class="seg" id="aeType" role="group" aria-label="Profissão do auditor">${AE_TYPES.map(([v, l]) => `<button type="button" data-v="${v}" class="${F.atype === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>${F.sector || F.insurer || (F.atype && F.atype !== AE_TYPES[0][0]) ? '<button class="btn sm ghost" type="button" id="aeClear">Limpar filtros</button>' : ''}</section>
   <nav class="subtabs ae-tabs" aria-label="Guias">${AE_TABS.map(([k, l]) => `<button type="button" data-tab="${k}" class="${tab === k ? 'on' : ''}" ${tab === k ? 'aria-current="page"' : ''}>${l}</button>`).join('')}</nav>
   ${tab === 'ranking' ? aeRanking(d) : aeTable(tab, d)}`;
   const again = () => auditEfPage().catch((e) => toast(e.message, 'error'));
   gPeriodBind(F, 'ae', again);
+  $('#aeClear')?.addEventListener('click', () => { F.sector = ''; F.insurer = ''; F.atype = AE_TYPES[0][0]; again(); });
   $('#aeSector').onchange = (e) => { F.sector = e.target.value; again(); };
   $('#aeInsurer').onchange = (e) => { F.insurer = e.target.value; again(); };
   $('#aeType').onclick = (e) => { const b = e.target.closest('button'); if (b) { F.atype = b.dataset.v; again(); } };

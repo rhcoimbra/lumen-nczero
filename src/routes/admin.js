@@ -86,6 +86,7 @@ module.exports = function adminRoutes(app, { h, d, err, auth, settings, uploadsD
   const sanitizePerms = (arr) => [...new Set((Array.isArray(arr) ? arr : []).filter((k) => A.PERM_KEYS.includes(k)))];
   const CATS = ['Enfermagem', 'Médico', 'Farmácia', 'Fisioterapia', 'Psicologia', 'Nutrição', 'Fonoaudiologia', 'Outro'];
   const sanitizeCats = (arr) => [...new Set((Array.isArray(arr) ? arr : []).map((s) => String(s).trim()).filter((s) => CATS.includes(s)))];
+  const sanitizeProf = (v) => (CATS.includes(String(v || '').trim()) ? String(v).trim() : '');
   const sanitizeSectors = (arr) => [...new Set((Array.isArray(arr) ? arr : []).map((s) => String(s).trim()).filter(Boolean))];
 
   app.get('/api/users', requirePerm('users.manage'), (req, res) => {
@@ -113,6 +114,7 @@ module.exports = function adminRoutes(app, { h, d, err, auth, settings, uploadsD
     const t = nowDb();
     const r = h.run('INSERT INTO users(username,full_name,password_hash,profile,permissions,sectors,categories,active,must_change_password,created_at,updated_at) VALUES(?,?,?,?,?,?,?,1,1,?,?)',
       username, fullName, A.hashPassword(b.password), b.profile, JSON.stringify(perms), JSON.stringify(sectors), JSON.stringify(sanitizeCats(b.categories)), t, t);
+    h.run('UPDATE users SET profession=?,view_categories=? WHERE id=?', sanitizeProf(b.profession), JSON.stringify(sanitizeCats(b.view_categories)), Number(r.lastInsertRowid));
     const id = Number(r.lastInsertRowid);
     d.log('user', id, 'Usuário criado', `${fullName} (${username}) · perfil ${b.profile} · permissões: ${perms.join(', ') || 'nenhuma'}${sectors.length ? ' · setores: ' + sectors.join(', ') : ''}`);
     res.json({ ok: true, user: auth.publicUser(userRow(id)) });
@@ -138,7 +140,9 @@ module.exports = function adminRoutes(app, { h, d, err, auth, settings, uploadsD
     if (perms.includes('ncs.respond') && !perms.includes('view.all') && !sectors.length) return err(res, 400, 'Informe ao menos um setor para quem responde pendências.');
     if (A.isAreaManager(profile) && !perms.includes('view.all') && !sectors.length) return err(res, 400, 'Informe os setores que este gestor acompanha.');
     const categories = b.categories !== undefined ? sanitizeCats(b.categories) : before.categories;
-    h.run('UPDATE users SET full_name=?,profile=?,permissions=?,sectors=?,categories=?,active=?,updated_at=? WHERE id=?', fullName, profile, JSON.stringify(perms), JSON.stringify(sectors), JSON.stringify(categories), active ? 1 : 0, nowDb(), u.id);
+    const profession = b.profession !== undefined ? sanitizeProf(b.profession) : before.profession;
+    const viewCats = b.view_categories !== undefined ? sanitizeCats(b.view_categories) : before.view_categories;
+    h.run('UPDATE users SET full_name=?,profile=?,permissions=?,sectors=?,categories=?,profession=?,view_categories=?,active=?,updated_at=? WHERE id=?', fullName, profile, JSON.stringify(perms), JSON.stringify(sectors), JSON.stringify(categories), profession, JSON.stringify(viewCats), active ? 1 : 0, nowDb(), u.id);
     if (!active) h.run('DELETE FROM sessions WHERE user_id=?', u.id);
     const changes = [];
     if (fullName !== before.full_name) changes.push(`nome: ${before.full_name} → ${fullName}`);
@@ -148,6 +152,8 @@ module.exports = function adminRoutes(app, { h, d, err, auth, settings, uploadsD
     if (removed.length) changes.push('permissões retiradas: ' + removed.join(', '));
     if (JSON.stringify(sectors) !== JSON.stringify(before.sectors)) changes.push(`setores: ${before.sectors.join(', ') || '—'} → ${sectors.join(', ') || '—'}`);
     if (JSON.stringify(categories) !== JSON.stringify(before.categories || [])) changes.push(`categorias: ${(before.categories || []).join(', ') || '—'} → ${categories.join(', ') || '—'}`);
+    if (profession !== (before.profession || '')) changes.push(`profissão: ${before.profession || '—'} → ${profession || '—'}`);
+    if (JSON.stringify(viewCats) !== JSON.stringify(before.view_categories || [])) changes.push(`categorias que vê: ${(before.view_categories || []).join(', ') || 'todas'} → ${viewCats.join(', ') || 'todas'}`);
     if (active !== before.active) changes.push(active ? 'usuário reativado' : 'usuário desativado');
     if (changes.length) d.log('user', u.id, 'Usuário alterado', `${u.username}: ${changes.join('; ')}`);
     res.json({ ok: true, user: auth.publicUser(userRow(u.id)) });
@@ -227,6 +233,8 @@ module.exports = function adminRoutes(app, { h, d, err, auth, settings, uploadsD
       h.run('DELETE FROM notifications WHERE nc_id IN (SELECT id FROM nonconformities WHERE account_id=?)', id);
       h.run('DELETE FROM nonconformities WHERE account_id=?', id);
       h.run('DELETE FROM account_items WHERE account_id=?', id);
+      h.run('DELETE FROM account_days WHERE account_id=?', id);
+      h.run('DELETE FROM account_day_sectors WHERE account_id=?', id);
       h.run('DELETE FROM accounts WHERE id=?', id);
       h.run("UPDATE account_deletions SET purged_by=?,purged_at=? WHERE account_id=? AND purged_at='' AND restored_at=''", who, nowDb(), id);
       d.log('account', id, 'Conta excluída definitivamente', `Atendimento ${a.attendance} · ${a.patient}`, who);

@@ -100,7 +100,7 @@ module.exports = function educationRoutes(app, { h, err, settings, auth }) {
       // 2.2: fila de hoje (sol do Início) e sugestão de por onde começar.
       const pendSql = "EXISTS(SELECT 1 FROM account_items i WHERE i.account_id=a.id AND (i.item_status='Não auditado' OR i.missing_in_last_pdf=1))";
       const pendingNow = h.get(`SELECT COUNT(*) n FROM accounts a WHERE a.deleted_at='' AND ${pendSql}`).n;
-      const doneToday = h.get(`SELECT COUNT(DISTINCT e.entity_id) n FROM audit_events e JOIN accounts a ON a.id=e.entity_id WHERE e.entity_type='account' AND (e.action='Lançamentos do dia auditados' OR e.action='Auditoria da conta concluída') AND e.created_at>=? AND a.deleted_at='' AND NOT ${pendSql}`, today0).n;
+      const doneToday = h.get(`SELECT COUNT(DISTINCT e.entity_id) n FROM audit_events e JOIN accounts a ON a.id=e.entity_id WHERE e.entity_type='account' AND (e.action='Lançamentos do dia auditados' OR e.action='Setor auditado' OR e.action='Auditoria da conta concluída') AND e.created_at>=? AND a.deleted_at='' AND NOT ${pendSql}`, today0).n;
       out.today = { done: doneToday, pending: pendingNow, pct: doneToday + pendingNow ? Math.round((100 * doneToday) / (doneToday + pendingNow)) : 100 };
       const sugg = h.get("SELECT a.attendance,a.patient,COUNT(*) n,MAX(i.created_at) at FROM account_items i JOIN accounts a ON a.id=i.account_id WHERE a.deleted_at='' AND i.item_status='Não auditado' AND i.created_at>=? GROUP BY a.id ORDER BY at DESC LIMIT 1", daysAgo(1))
         || h.get("SELECT a.attendance,a.patient,COUNT(*) n,MIN(i.created_at) at FROM account_items i JOIN accounts a ON a.id=i.account_id WHERE a.deleted_at='' AND i.item_status='Não auditado' GROUP BY a.id ORDER BY at ASC LIMIT 1");

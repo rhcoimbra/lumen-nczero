@@ -1,4 +1,4 @@
-LUMEN - NC ZERO 2.6.5 (antigo AUDIT MED) - Auditoria de contas hospitalares
+LUMEN - NC ZERO 2.7.4 (antigo AUDIT MED) - Auditoria de contas hospitalares
 =================================================================
 
 INSTALAR ESTA ATUALIZACAO (quem ja usa a V1.0)

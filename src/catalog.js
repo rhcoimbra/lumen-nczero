@@ -28,8 +28,13 @@ function makeCatalog(h) {
     const std = String(standard || '').replace(/\s+/g, ' ').trim() || r.raw_name;
     h.run('UPDATE usage_sectors SET standard_name=?,reviewed=1,updated_at=? WHERE id=?', std, nowDb(), id);
     let changed = 0;
-    for (const x of h.all("SELECT DISTINCT usage_sector_raw v FROM account_items WHERE COALESCE(usage_sector_raw,'')<>''"))
-      if (keyOf(x.v) === r.raw_key) changed += h.run('UPDATE account_items SET usage_sector=? WHERE usage_sector_raw=?', std, x.v).changes;
+    for (const x of h.all("SELECT DISTINCT usage_sector_raw v FROM account_items WHERE COALESCE(usage_sector_raw,'')<>''")) {
+      if (keyOf(x.v) !== r.raw_key) continue;
+      // 2.7.4: o registro "setor auditado no dia" acompanha a mudança de nome do setor.
+      h.run(`INSERT OR IGNORE INTO account_day_sectors(account_id,day,sector,audited_at,audited_by)
+        SELECT DISTINCT sd.account_id,sd.day,?,sd.audited_at,sd.audited_by FROM account_day_sectors sd JOIN account_items i ON i.account_id=sd.account_id AND COALESCE(i.item_date,'')=sd.day AND i.usage_sector=sd.sector WHERE i.usage_sector_raw=?`, std, x.v);
+      changed += h.run('UPDATE account_items SET usage_sector=? WHERE usage_sector_raw=?', std, x.v).changes;
+    }
     return { ...r, standard_name: std, reviewed: 1, items_changed: changed };
   }
   /** Tipo de produto do grupo: o definido na revisão ou o do de-para. */

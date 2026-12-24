@@ -7,7 +7,7 @@ const { nowDb, toDbString, fromDbString } = require('./util');
 
 // ---------- Catálogo de permissões (ajustáveis por usuário) ----------
 const PERMISSIONS = [
-  { key: 'accounts.manage', label: 'Importar e cadastrar contas, incluir itens', group: 'Auditoria' },
+  { key: 'accounts.manage', label: 'Importar e cadastrar contas', group: 'Auditoria' },
   { key: 'audit.items', label: 'Auditar itens e registrar não conformidade', group: 'Auditoria' },
   { key: 'ncs.workflow', label: 'Encaminhar, validar e devolver ocorrências', group: 'Auditoria' },
   { key: 'ncs.glosa', label: 'Aplicar glosa', group: 'Auditoria' },
@@ -88,7 +88,7 @@ function makeAuth(h, settings) {
 
   const publicUser = (u) => u && ({
     id: u.id, username: u.username, full_name: u.full_name, profile: u.profile,
-    permissions: JSON.parse(u.permissions || '[]'), sectors: JSON.parse(u.sectors || '[]'), categories: JSON.parse(u.categories || '[]'),
+    permissions: JSON.parse(u.permissions || '[]'), sectors: JSON.parse(u.sectors || '[]'), categories: JSON.parse(u.categories || '[]'), profession: u.profession || '', view_categories: JSON.parse(u.view_categories || '[]'),
     active: !!u.active, must_change_password: !!u.must_change_password, last_login_at: u.last_login_at,
     custom: isCustom(u),
   });

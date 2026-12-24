@@ -1,0 +1,5 @@
+Lumen NC Zero 2.7.0 — atualização do banco em 2026-12-24T15:23:06.436Z
+Backup prévio: C:\Lumen_NC_Zero\data\backups\audit_med_2026-12-24_12-23-06_antes-atualizacao.db
+
+Migração 20: v2.7.0: auditor ligado ao usuário, responsável pela importação, profissão e categorias que o usuário vê
+  - NCs ligadas ao usuário que as registrou: 9. Profissão preenchida para 0 usuário(s). Responsável pela importação lido do histórico de 14 conta(s).

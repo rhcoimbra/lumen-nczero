@@ -1,7 +1,7 @@
 'use strict';
 const { parseNumber, round2, nowDb, toDbString, fromDbString, businessDue, slaDue, slaMinutes, toIsoDate } = require('../util');
 const { NC_TRANSITIONS, NC_CLOSED } = require('../domain');
-const { ncScope, mask, canAll } = require('../access');
+const { ncScope, mask, canAll, canSeeNc } = require('../access');
 
 module.exports = function ncRoutes(app, { h, d, err, settings, saveUpload, auth, deletions }) {
   const { requirePerm } = auth;
@@ -11,7 +11,7 @@ module.exports = function ncRoutes(app, { h, d, err, settings, saveUpload, auth,
     if (n.clock_phase === 'setor' && n.due_at) return n.due_at < nowS ? 'vencido' : 'no_prazo';
     return 'sem_prazo';
   };
-  const NC_SELECT = `SELECT n.*,a.attendance,a.patient,a.audit_status account_status,
+  const NC_SELECT = `SELECT n.*,(SELECT u.full_name FROM users u WHERE u.id=n.created_by_id) created_by_name,a.attendance,a.patient,a.audit_status account_status,
     (SELECT lv.area FROM lookup_values lv WHERE lv.kind='sector' AND lv.value=n.sector) area,ai.description item_description,ai.item_date item_date,ai.item_time item_time,ai.quantity item_quantity,ai.billed_total_value item_total_value,ai.billed_unit_value item_unit_value,g.name group_name,ri.name reference_item_name,
     COALESCE(NULLIF((SELECT g2.product_type FROM groups_catalog g2 WHERE g2.id=COALESCE(ai.group_id,n.group_id)),''),'Sem item') product_type,
     (SELECT t.response FROM treatments t WHERE t.nc_id=n.id ORDER BY t.id DESC LIMIT 1) latest_response,
@@ -30,13 +30,14 @@ module.exports = function ncRoutes(app, { h, d, err, settings, saveUpload, auth,
     const rows = h.all(`${NC_SELECT} WHERE a.deleted_at='' AND ${sc.sql} ORDER BY n.id DESC LIMIT 1000`, ...sc.params);
     const r = rule();
     const pend = new Set(h.all("SELECT target_id FROM deletion_requests WHERE kind='nc' AND status='Pendente'").map((x) => x.target_id));
-    res.json(mask(req.user, rows.map((n) => ({ ...n, needs_justification: needs(n, r), deadline_state: deadlineState(n, nowS), pending_deletion: pend.has(n.id) }))));
+    res.json(mask(req.user, rows.map((n) => ({ ...n, created_by: n.created_by_name || n.created_by, needs_justification: needs(n, r), deadline_state: deadlineState(n, nowS), pending_deletion: pend.has(n.id) }))));
   });
 
   app.get('/api/ncs/:id', (req, res) => {
     const sc = ncScope(req.user);
     const n = h.get(`${NC_SELECT} WHERE n.id=? AND a.deleted_at='' AND ${sc.sql}`, Number(req.params.id), ...sc.params);
     if (!n) return err(res, 404, 'Ocorrência não encontrada.');
+    if (n.created_by_name) n.created_by = n.created_by_name;
     n.deadline_state = deadlineState(n, nowDb());
     n.needs_justification = needs(n);
     n.treatments = h.all('SELECT * FROM treatments WHERE nc_id=? ORDER BY id', n.id);
@@ -91,10 +92,10 @@ module.exports = function ncRoutes(app, { h, d, err, settings, saveUpload, auth,
     const pv = round2(parseNumber(b.potential_value, bv || rv));
     if (bv < 0 || rv < 0 || pv < 0) throw new Bad(400, 'Os valores não podem ser negativos.');
     const file = b.evidence_base64 ? saveUpload(b.evidence_base64, b.evidence_name, 'evidencia') : '';
-    const r = h.run(`INSERT INTO nonconformities(account_id,account_item_id,group_id,reference_item_id,occurrence_type,phase,status,reason,description,sector,professional,quantity,billed_value,reference_value,potential_value,evidence_text,evidence_file,created_by,severity,record_location,professional_category,professional_category_other,created_at,updated_at)
-      VALUES(?,?,?,?,?,'NC','Aberta',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    const r = h.run(`INSERT INTO nonconformities(account_id,account_item_id,group_id,reference_item_id,occurrence_type,phase,status,reason,description,sector,professional,quantity,billed_value,reference_value,potential_value,evidence_text,evidence_file,created_by,severity,record_location,professional_category,professional_category_other,created_by_id,created_at,updated_at)
+      VALUES(?,?,?,?,?,'NC','Aberta',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       accountId, it?.id || null, gid, b.reference_item_id || it?.reference_item_id || null, b.occurrence_type === 'cobranca_ausente' ? 'cobranca_ausente' : 'cobranca_existente',
-      b.reason, b.description, b.sector, professional, q, bv, rv, pv, b.evidence_text || '', file, user.full_name, String(b.severity || ''), String(b.record_location || '').slice(0, 200), b.professional_category, b.professional_category === 'Outro' ? String(b.professional_category_other).trim().slice(0, 80) : '', t, t);
+      b.reason, b.description, b.sector, professional, q, bv, rv, pv, b.evidence_text || '', file, user.full_name, String(b.severity || ''), String(b.record_location || '').slice(0, 200), b.professional_category, b.professional_category === 'Outro' ? String(b.professional_category_other).trim().slice(0, 80) : '', user.id || null, t, t);
     const id = Number(r.lastInsertRowid);
     if (it && it.item_status !== 'Auditado com NC') h.run("UPDATE account_items SET item_status='Auditado com NC' WHERE id=?", it.id);
     d.log('nc', id, 'Não conformidade registrada', `${b.reason} · ${b.sector} · ${b.professional_category}${b.professional_category === 'Outro' ? ' (' + String(b.professional_category_other).trim() + ')' : ''}: ${professional} · ${pv.toFixed(2)}`);
@@ -189,11 +190,85 @@ module.exports = function ncRoutes(app, { h, d, err, settings, saveUpload, auth,
     } catch (e) { err(res, 400, e.message); }
   });
 
+  /** Setor responde e envia a NC para validação da auditoria (usado no envio individual e em lote). */
+  function sendToValidation(n, user, response, attachment) {
+    const cfg = settings(), t = nowDb(), now = new Date();
+    const start = fromDbString(n.sent_at) || now;
+    const consumed = slaMinutes(start, now, cfg);
+    const base = Number(n.treatment_remaining_minutes) > 0 ? Number(n.treatment_remaining_minutes) : Number(cfg.sla_hours || 24) * 60;
+    const remaining = Math.max(0, base - consumed);
+    const validationDue = toDbString(businessDue(now, Number(cfg.validation_hours || 4) * 60, cfg));
+    const onTime = !n.due_at || t <= n.due_at;
+    h.run('INSERT INTO treatments(nc_id,response,attachment,created_by,created_at) VALUES(?,?,?,?,?)', n.id, response, attachment || '', `${user.full_name} (${n.sector})`, t);
+    h.run("UPDATE nonconformities SET status='Aguardando reauditoria',treatment_remaining_minutes=?,validation_due_at=?,clock_phase='auditoria',responded_at=?,updated_at=? WHERE id=?", remaining, validationDue, t, t, n.id);
+    d.log('nc', n.id, 'Setor informou regularização', `${onTime ? 'Dentro do prazo' : 'Após o prazo'}; saldo do setor: ${remaining} min; validação até (UTC) ${validationDue}. ${response}`);
+    d.recomputeAccount(n.account_id);
+    return { validationDue, remaining, onTime };
+  }
+
+  /** 2.7.0: envia várias NCs selecionadas para validação de uma vez (só as que não exigem justificativa individual). */
+  app.post('/api/ncs/respond-many', requirePerm('ncs.respond'), (req, res) => {
+    try {
+      const ids = [...new Set((req.body?.ids || []).map(Number).filter(Boolean))].slice(0, 300);
+      if (!ids.length) return err(res, 400, 'Selecione ao menos uma NC.');
+      const response = String(req.body?.response || '').replace(/\s+/g, ' ').trim().slice(0, 300) || 'Corrigido pelo setor';
+      const r = rule();
+      const sent = [], skipped = [];
+      h.tx(() => {
+        for (const id of ids) {
+          const n = h.get("SELECT n.* FROM nonconformities n JOIN accounts a ON a.id=n.account_id WHERE n.id=? AND a.deleted_at=''", id);
+          if (!n) { skipped.push({ id, why: 'não encontrada' }); continue; }
+          if (!NC_TRANSITIONS.respond.includes(n.status)) { skipped.push({ id, why: `situação "${n.status}"` }); continue; }
+          if (!canAll(req.user) && !canSeeNc(req.user, n)) { skipped.push({ id, why: 'fora dos seus setores/categorias' }); continue; }
+          if (needs(n, r)) { skipped.push({ id, why: 'exige justificativa individual' }); continue; }
+          sendToValidation(n, req.user, response, '');
+          sent.push(id);
+        }
+      });
+      res.json({ ok: true, sent: sent.length, skipped });
+    } catch (e) { err(res, 400, e.message); }
+  });
+
+  /** 2.7.0: editar NC (em vez de excluir). Antes de enviar ao setor: livre; depois, só a auditoria; histórico guarda antes/depois. */
+  app.put('/api/ncs/:id', requirePerm('audit.items'), (req, res) => {
+    try {
+      const n = h.get("SELECT n.* FROM nonconformities n JOIN accounts a ON a.id=n.account_id WHERE n.id=? AND a.deleted_at=''", Number(req.params.id));
+      if (!n) return err(res, 404, 'Ocorrência não encontrada.');
+      if (['Resolvida', 'Encerrada como glosa'].includes(n.status)) return err(res, 400, 'NC encerrada não pode ser editada.');
+      const b = req.body || {};
+      const sentToSector = n.status !== 'Aberta';
+      if (sentToSector && !canAll(req.user)) return err(res, 403, 'Depois de enviada ao setor, só a auditoria pode editar esta NC.');
+      const q = b.quantity === undefined || b.quantity === '' ? Number(n.quantity) : parseNumber(b.quantity, NaN);
+      if (!(q > 0)) return err(res, 400, 'A quantidade deve ser maior que zero.');
+      const reason = String(b.reason ?? n.reason).trim(), description = String(b.description ?? n.description).trim();
+      if (!reason || !description) return err(res, 400, 'Motivo e descrição são obrigatórios.');
+      const sev = String(b.severity ?? n.severity ?? '');
+      if (!['', 'Baixa', 'Média', 'Alta'].includes(sev)) return err(res, 400, 'Gravidade inválida.');
+      // Valor: se a quantidade mudou e o valor não foi informado, mantém o valor unitário.
+      const qChanged = q !== Number(n.quantity);
+      let bv = b.billed_value === undefined || b.billed_value === '' ? (qChanged && Number(n.quantity) > 0 ? round2(Number(n.billed_value) / Number(n.quantity) * q) : Number(n.billed_value)) : round2(parseNumber(b.billed_value, NaN));
+      if (!(bv >= 0)) return err(res, 400, 'Valor inválido.');
+      let pv = b.potential_value === undefined || b.potential_value === '' ? (qChanged && Number(n.quantity) > 0 ? round2(Number(n.potential_value) / Number(n.quantity) * q) : Number(n.potential_value)) : round2(parseNumber(b.potential_value, NaN));
+      if (!(pv >= 0)) return err(res, 400, 'Valor potencial inválido.');
+      const diffs = [];
+      const chk = (label, a, c, fmt = (x) => x) => { if (String(a) !== String(c)) diffs.push(`${label}: ${fmt(a)} → ${fmt(c)}`); };
+      chk('quantidade', Number(n.quantity), q); chk('valor', Number(n.billed_value).toFixed(2), bv.toFixed(2)); chk('valor potencial', Number(n.potential_value).toFixed(2), pv.toFixed(2));
+      chk('motivo', n.reason, reason); chk('descrição', n.description, description); chk('gravidade', n.severity || '—', sev || '—');
+      if (!diffs.length) return res.json({ ok: true, changed: 0 });
+      h.tx(() => {
+        h.run('UPDATE nonconformities SET quantity=?,billed_value=?,potential_value=?,reason=?,description=?,severity=?,updated_at=? WHERE id=?', q, bv, pv, reason, description, sev, nowDb(), n.id);
+        d.log('nc', n.id, 'NC editada', diffs.join(' · '));
+        d.recomputeAccount(n.account_id);
+      });
+      res.json({ ok: true, changed: diffs.length });
+    } catch (e) { err(res, 400, e.message); }
+  });
+
   app.post('/api/ncs/respond', requirePerm('ncs.respond'), (req, res) => {
     try {
       const b = req.body || {};
       const n = loadNc(res, b.nc_id, 'respond'); if (!n) return;
-      if (!canAll(req.user) && !req.user.sectors.includes(n.sector)) return err(res, 403, `Esta NC é do setor ${n.sector}; seu usuário responde apenas por: ${req.user.sectors.join(', ') || 'nenhum setor'}.`);
+      if (!canAll(req.user) && !canSeeNc(req.user, n)) return err(res, 403, `Esta NC é do setor ${n.sector}; seu usuário responde apenas por: ${req.user.sectors.join(', ') || 'nenhum setor'}.`);
       // Acima do valor configurado o setor justifica (mínimo de caracteres configurado); o anexo é opcional.
       const r = rule();
       b.response = String(b.response || '').replace(/\s+/g, ' ').trim();
@@ -201,18 +276,8 @@ module.exports = function ncRoutes(app, { h, d, err, settings, saveUpload, auth,
         return err(res, 400, `Esta NC exige justificativa com pelo menos ${r.min} caracteres (escritos: ${b.response.length}).`);
       if (!needs(n, r) && b.response.length > 300) return err(res, 400, `A descrição breve aceita até 300 caracteres (escritos: ${b.response.length}).`);
       if (!b.response) b.response = 'Corrigido pelo setor';
-      const cfg = settings(), t = nowDb(), now = new Date();
-      const start = fromDbString(n.sent_at) || now;
-      const consumed = slaMinutes(start, now, cfg);
-      const base = Number(n.treatment_remaining_minutes) > 0 ? Number(n.treatment_remaining_minutes) : Number(cfg.sla_hours || 24) * 60;
-      const remaining = Math.max(0, base - consumed);
-      const validationDue = toDbString(businessDue(now, Number(cfg.validation_hours || 4) * 60, cfg));
       const f = b.attachment_base64 ? saveUpload(b.attachment_base64, b.attachment_name, 'tratativa') : '';
-      const onTime = !n.due_at || t <= n.due_at;
-      h.run('INSERT INTO treatments(nc_id,response,attachment,created_by,created_at) VALUES(?,?,?,?,?)', n.id, b.response, f, `${req.user.full_name} (${n.sector})`, t);
-      h.run("UPDATE nonconformities SET status='Aguardando reauditoria',treatment_remaining_minutes=?,validation_due_at=?,clock_phase='auditoria',responded_at=?,updated_at=? WHERE id=?", remaining, validationDue, t, t, n.id);
-      d.log('nc', n.id, 'Setor informou regularização', `${onTime ? 'Dentro do prazo' : 'Após o prazo'}; saldo do setor: ${remaining} min; validação até (UTC) ${validationDue}. ${b.response}`);
-      d.recomputeAccount(n.account_id);
+      const { validationDue, remaining, onTime } = sendToValidation(n, req.user, b.response, f);
       res.json({ ok: true, validation_due_at: validationDue, remaining_treatment_minutes: remaining, on_time: onTime });
     } catch (e) { err(res, 400, e.message); }
   });

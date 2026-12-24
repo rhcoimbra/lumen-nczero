@@ -631,15 +631,20 @@ function waSummaryModal(rows) {
 }
 
 // ---------------- Etapa 1 (Auditar) e Contas ----------------
+/** 2.7.0: cabeçalho clicável para ordenar; clicar de novo inverte; a seta mostra o sentido. */
+const sortTh = (key, label, F, cls = '') => {
+  const on = F.sort === key, arrow = on ? (F.dir === 'asc' ? ' ▲' : ' ▼') : '';
+  return `<th class="${cls}"><button type="button" class="th-sort${on ? ' on' : ''}" data-sort="${key}" aria-label="Ordenar por ${esc(label)}${on ? (F.dir === 'asc' ? ', crescente' : ', decrescente') : ''}" style="all:unset;cursor:pointer;font:inherit;color:inherit">${esc(label)}${arrow}</button></th>`;
+};
 async function accountsPage({ flow = false } = {}) {
   const fc = await api('/api/accounts-facets');
   const scope = 'accounts';
   const saved = S.activeFilter?.scope === scope ? S.filters.find((f) => f.id === S.activeFilter.id) : null;
-  const F = { q: '', stage: flow ? 'pending' : '', date_field: 'admission', from: '', to: '', usage_sector: '', insurer: '', modality: '', stay: '', auditor: '', ...(saved?.query || {}) };
+  const F = { q: '', stage: flow ? 'pending' : '', date_field: 'admission', from: '', to: '', usage_sector: '', insurer: '', modality: '', stay: '', auditor: '', import_by: '', sort: '', dir: '', ...(saved?.query || {}) };
   if (flow) F.stage = 'pending';
   $('#content').innerHTML = `
   ${flow ? flowBar('auditar') + flowGuide('auditar') : ''}
-  <div class="page-head${flow ? ' slim' : ''}"><div><h2>${flow ? '1. Auditar' : 'Contas'}</h2>${flow ? '' : '<p>Todas as contas, de pacientes internados ou de alta. A conta nunca fecha: dá para atualizar pelo PDF ou incluir itens a qualquer momento.</p>'}</div>
+  <div class="page-head${flow ? ' slim' : ''}"><div><h2>${flow ? '1. Auditar' : 'Contas'}</h2>${flow ? '' : '<p>Todas as contas, de pacientes internados ou de alta. A conta nunca fecha: dá para atualizar pelo PDF a qualquer momento.</p>'}</div>
     ${can('accounts.manage') && !flow ? `<div class="row"><button class="btn" data-act="import">${ic('upload')}Importar conta (PDF ou Excel)</button><button class="btn primary" data-act="new-account">${ic('plus')}Cadastro manual</button></div>` : ''}</div>
   <section class="surface">
     <div class="toolbar">
@@ -647,11 +652,13 @@ async function accountsPage({ flow = false } = {}) {
       ${selectHtml('qIns', 'Todos os convênios', fc.insurer, F.insurer)}
       ${selectHtml('qSec', 'Todos os setores de uso', fc.usage_sector, F.usage_sector)}
       ${selectHtml('qMod', 'Todas as modalidades', ['Conta aberta', 'Pacote', 'none'], F.modality, (x) => (x === 'none' ? 'Modalidade não informada' : x))}
-      ${flow ? '' : selectHtml('qAud', 'Todos os auditores', fc.auditor, F.auditor)}
+      ${flow ? '' : selectHtml('qImp', 'Importação: todos', [...fc.import_by, '__none'], F.import_by, (x) => (x === '__none' ? 'Não informado' : 'Importação: ' + x))}
+      ${flow ? '' : selectHtml('qAud', 'NC gerada por: todos', fc.auditor, F.auditor, (x) => 'NC gerada por: ' + x)}
+      <button class="btn sm ghost" type="button" id="qClear">Limpar filtros</button>
       <div class="date-range"><select class="select" id="qDateField" aria-label="Tipo de data"><option value="admission">Data de entrada</option><option value="discharge">Data de alta</option><option value="import">Data de importação</option></select><input type="date" class="input" id="qFrom" aria-label="De"><span class="muted">até</span><input type="date" class="input" id="qTo" aria-label="Até"></div>
     </div>
     <div class="toolbar">${segHtml('qStay', [['', 'Internados e com alta'], ['internado', 'Internados'], ['alta', 'Com alta']], F.stay)}${flow ? '' : segHtml('qSeg', [['', 'Todas'], ['pending', 'Com itens pendentes'], ['correction', 'Com NC no setor'], ['completed', 'Auditadas']], F.stage)}<span class="spacer"></span><span class="muted" id="qCount"></span>${savedFiltersHtml(scope, saved?.id)}</div>
-    <div class="table-wrap"><table class="acc-table"><thead><tr><th>Paciente</th><th>Convênio</th><th>Internação</th><th>Progresso da auditoria</th><th>NCs</th>${flow ? '<th>Última entrada</th>' : '<th>Situação</th>'}<th class="n">${flow ? '' : 'Total faturado'}</th><th></th></tr></thead><tbody id="qRows"><tr><td colspan="8" class="loading">Carregando…</td></tr></tbody></table></div>
+    <div class="table-wrap"><table class="acc-table"><thead id="qHead"><tr>${sortTh('patient', 'Paciente', F)}${sortTh('insurer', 'Convênio', F)}${sortTh('admission', 'Internação', F)}${sortTh('progress', 'Progresso da auditoria', F)}<th>NCs</th>${flow ? '<th>Última entrada</th>' : '<th>Situação</th>'}${flow ? '<th class="n"></th>' : sortTh('total', 'Total faturado', F, 'n')}<th></th></tr></thead><tbody id="qRows"><tr><td colspan="8" class="loading">Carregando…</td></tr></tbody></table></div>
   </section>`;
   window.__accountsFilter = () => { const o = { ...F }; delete o.stage; if (!o.from && !o.to) delete o.date_field; return o; };
   const load = async () => {
@@ -668,7 +675,7 @@ async function accountsPage({ flow = false } = {}) {
       <td style="white-space:nowrap">${a.discharge_date ? `${fmtDay(a.admission_date).slice(0, 5)} a ${fmtDay(a.discharge_date).slice(0, 5)}` : `desde ${fmtDay(a.admission_date).slice(0, 5)}`}<span class="sub">${a.discharge_date ? `alta ${relTime(a.discharge_date + ' 12:00:00')}` : a.admission_date ? `internado ${relTime(a.admission_date + ' 12:00:00')}` : 'internado'}</span></td>
       <td><div class="pbar"><div class="pbar-t"><span><b>${a.items_audited}</b> de ${a.items_total} itens</span><span>${p}%</span></div><div class="pbar-track"><i class="${p >= 90 ? 'ok' : ''}" style="width:${Math.max(p, 2)}%"></i></div></div>${a.items_missing ? `<span class="sub" style="color:var(--amber-ink)">${a.items_missing} fora do último PDF</span>` : ''}</td>
       <td>${a.nc_open ? `<b>${plural(a.nc_open, 'NC', 'NCs')}</b>` : '<span class="muted">—</span>'}${a.nc_unsent ? `<span class="sub" style="color:var(--coral-ink)">${a.nc_unsent} a encaminhar</span>` : a.nc_open ? '<span class="sub">em aberto</span>' : ''}</td>
-      ${flow ? `<td style="white-space:nowrap">${a.pending_since ? relTime(a.pending_since) : '—'}<span class="sub">${a.pending_since ? fmtDT(a.pending_since) : ''}</span></td>` : `<td>${tag(a.audit_status)}</td>`}
+      ${flow ? `<td style="white-space:nowrap">${a.pending_since ? relTime(a.pending_since) : '—'}<span class="sub">${a.pending_since ? fmtDT(a.pending_since) : ''}</span></td>` : `<td>${tag(a.audit_status)}${a.last_import_by_name ? `<span class="sub">Atualizada por ${esc(a.last_import_by_name)}${a.last_import_at ? ' · ' + fmtDT(a.last_import_at) : ''}</span>` : ''}</td>`}
       <td class="n money">${flow ? '' : money(a.total_billed)}</td>
       <td class="n">${flow ? `<button class="btn sm primary" data-open="${esc(a.attendance)}">Auditar${ic('chevron')}</button>` : can('accounts.delete') ? `<button class="btn sm danger" data-act="delete-account" data-id="${a.id}" data-att="${esc(a.attendance)}" data-patient="${esc(a.patient)}" title="Enviar conta para a lixeira" aria-label="Excluir conta">${ic('trash')}</button>` : ''}</td></tr>`;
     }).join('')
@@ -677,7 +684,14 @@ async function accountsPage({ flow = false } = {}) {
   $('#qDateField').value = F.date_field || 'admission';
   if (F.from) $('#qFrom').value = F.from; if (F.to) $('#qTo').value = F.to;
   $('#qSearch').addEventListener('input', debounce((e) => { F.q = e.target.value.trim(); load(); }));
-  for (const [id, k] of [['qDateField', 'date_field'], ['qFrom', 'from'], ['qTo', 'to'], ['qSec', 'usage_sector'], ['qIns', 'insurer'], ['qMod', 'modality'], ['qAud', 'auditor']]) $('#' + id)?.addEventListener('change', (e) => { F[k] = e.target.value; load(); });
+  for (const [id, k] of [['qDateField', 'date_field'], ['qFrom', 'from'], ['qTo', 'to'], ['qSec', 'usage_sector'], ['qIns', 'insurer'], ['qMod', 'modality'], ['qAud', 'auditor'], ['qImp', 'import_by']]) $('#' + id)?.addEventListener('change', (e) => { F[k] = e.target.value; load(); });
+  $('#qHead').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-sort]'); if (!b) return;
+    const k = b.dataset.sort; F.dir = F.sort === k && F.dir === 'asc' ? 'desc' : (F.sort === k ? 'asc' : (k === 'patient' || k === 'insurer' ? 'asc' : 'desc')); F.sort = k;
+    $$('#qHead th').forEach((th) => { const bt = th.querySelector('[data-sort]'); if (!bt) return; const lab = bt.textContent.replace(/ [▲▼]$/, ''); bt.textContent = lab + (bt.dataset.sort === F.sort ? (F.dir === 'asc' ? ' ▲' : ' ▼') : ''); });
+    load();
+  });
+  $('#qClear')?.addEventListener('click', () => { Object.assign(F, { q: '', date_field: 'admission', from: '', to: '', usage_sector: '', insurer: '', modality: '', stay: '', auditor: '', import_by: '', sort: '', dir: '', stage: flow ? 'pending' : '' }); S.activeFilter = null; accountsPage({ flow }); });
   for (const [id, k] of [['qStay', 'stay'], ['qSeg', 'stage']]) $('#' + id)?.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; $$(`#${id} button`).forEach((x) => x.classList.toggle('on', x === b)); F[k] = b.dataset.f; load(); });
   wireSavedFilters(scope);
   await load();
@@ -700,9 +714,11 @@ async function accountPage(att) {
   cnt.pending = items.length - cnt.ok - cnt.nc;
   if (!cnt.missing && S.itemFilter === 'missing') S.itemFilter = 'all';
   const sectors = [...new Set(items.map(secOf))].sort((x, y) => (x === SEM_SETOR) - (y === SEM_SETOR) || x.localeCompare(y, 'pt-BR'));
-  if (S.accSector && !sectors.includes(S.accSector)) S.accSector = '';
+  S.accSector = (Array.isArray(S.accSector) ? S.accSector : S.accSector ? [S.accSector] : []).filter((x) => sectors.includes(x));
+  if (!S.itemOrder) { try { S.itemOrder = localStorage.getItem('lumen.itemorder') === 'alfa' ? 'alfa' : 'padrao'; } catch { S.itemOrder = 'padrao'; } }
   const exp = (S.expanded[a.id] ||= new Set(sectors.filter((sc) => items.some((i) => secOf(i) === sc && (i.item_status === 'Não auditado' || i.missing_in_last_pdf)))));
   d.dayIndex = Object.fromEntries((d.days || []).map((x) => [x.day, x]));
+  d.secIndex = Object.fromEntries((d.day_sectors || []).map((x) => [`${x.day}|${x.sector}`, x]));
   if (!S.expandedDays[a.id]) { const ds = dayKeys(items); S.expandedDays[a.id] = new Set(ds.filter((k, i) => i === 0 || items.some((it) => (it.item_date || '') === k && (it.item_status === 'Não auditado' || it.missing_in_last_pdf)))); }
   const sourceLabel = { pdf: 'PDF da conta', csv: 'CSV da consulta', excel: 'Planilha Excel', manual: 'Cadastro manual' }[a.source] || a.source;
   const summary = [cnt.pending ? `<b>${cnt.pending}</b> item(ns) pendente(s)` : 'todos os itens auditados', a.nc_open ? `<b>${a.nc_open}</b> NC(s) em aberto` : 'nenhuma NC em aberto', a.nc_unsent ? `<b style="color:var(--coral)">${a.nc_unsent} a encaminhar</b>` : '', a.nc_overdue ? `<b style="color:var(--coral)">${a.nc_overdue} com prazo vencido</b>` : '', cnt.missing ? `<b style="color:var(--amber-ink)">${cnt.missing} fora do último PDF</b>` : ''].filter(Boolean).join(' · ');
@@ -734,7 +750,7 @@ async function accountPage(att) {
         <div class="ring" style="--p:${p}" role="img" aria-label="${p}% dos itens auditados"><div><span><b>${p}%</b><br><small>auditado</small></span></div></div></div>
     </div>
     <div class="acc-actions">
-      ${can('accounts.manage') ? `<button class="btn" data-act="import">${ic('upload')}Atualizar com novo PDF</button><button class="btn" data-act="add-item" title="Inclui um item na conta sem gerar NC">${ic('plus')}Incluir item</button>` : ''}
+      ${can('accounts.manage') ? `<button class="btn" data-act="import">${ic('upload')}Atualizar com novo PDF</button>` : ''}
       ${can('audit.items') && can('accounts.manage') ? `<button class="btn" data-act="missing">${ic('plus')}Lançar item não cobrado</button>` : ''}
       <span class="spacer"></span>
       ${can('accounts.delete') ? `<button class="btn danger icon-only" data-act="delete-account" data-id="${a.id}" data-att="${esc(a.attendance)}" data-patient="${esc(a.patient)}" title="Enviar conta para a lixeira" aria-label="Excluir conta">${ic('trash')}</button>` : ''}
@@ -745,13 +761,13 @@ async function accountPage(att) {
   <div class="acc-layout${rail ? ' with-rail' : ''}">
     ${rail ? `<aside class="surface day-rail" aria-label="Dias da conta">${segHtml('accView', [['date', 'Por data'], ['sector', 'Por setor']], S.accView)}<div id="railDays">${railHtml(d)}</div></aside>` : ''}
     <section class="surface acc-items">
-      <div class="s-head"><div><h3>${rail ? 'Itens do dia' : 'Itens da conta'}</h3><p>${S.accView === 'sector' ? 'Organizados por setor de uso e tipo de item.' : 'Escolha o dia na coluna da esquerda.'} Gere as NCs e audite os lançamentos do dia ou a conta completa: os itens sem NC passam a auditados.</p></div>
+      <div class="s-head"><div><h3>${rail ? 'Itens do dia' : 'Itens da conta'}</h3><p>${S.accView === 'sector' ? 'Organizados por setor de uso e tipo de item.' : 'Escolha o dia na coluna da esquerda.'} Gere as NCs e audite o dia, o setor filtrado ou a conta completa: os itens sem NC passam a auditados.</p></div>
         <div class="row">${rail ? '' : segHtml('accView', [['date', 'Por data'], ['sector', 'Por setor de uso']], S.accView)}${can('audit.items') && (cnt.pending || cnt.missing) ? `<button class="btn success" data-act="conclude" data-id="${a.id}">${ic('check')}Auditar conta completa</button>` : ''}</div></div>
       ${retroNotice(d)}
       <div class="s-body" style="padding-bottom:14px">
-        ${cnt.missing && can('audit.items') ? `<div class="info warn">${cnt.missing} ${cnt.missing === 1 ? 'item não veio' : 'itens não vieram'} no último PDF. Decida manter ou remover antes de concluir a auditoria.</div>` : ''}<div class="legend"><span><i style="background:var(--sage)"></i>Auditados ${cnt.ok}</span><span><i style="background:var(--coral)"></i>Com NC ${cnt.nc}</span><span><i style="background:var(--line)"></i>Pendentes ${cnt.pending}</span>${cnt.missing ? `<span><i style="background:var(--amber)"></i>Fora do último PDF ${cnt.missing}</span>` : ''}</div>
+        ${cnt.missing && can('audit.items') ? `<div class="info warn">${cnt.missing} ${cnt.missing === 1 ? 'item não veio' : 'itens não vieram'} no último PDF. Decida manter ou remover antes de concluir a auditoria.<button type="button" class="btn sm" data-act="keep-all-missing">Manter todos os itens fora do último PDF</button></div>` : ''}<div class="legend"><span><i style="background:var(--sage)"></i>Auditados ${cnt.ok}</span><span><i style="background:var(--coral)"></i>Com NC ${cnt.nc}</span><span><i style="background:var(--line)"></i>Pendentes ${cnt.pending}</span>${cnt.missing ? `<span><i style="background:var(--amber)"></i>Fora do último PDF ${cnt.missing}</span>` : ''}</div>
         <div class="stack">${[[cnt.ok, 'var(--sage)'], [cnt.nc, 'var(--coral)']].map(([v, c]) => `<i style="width:${pct(v, items.length)}%;background:${c}"></i>`).join('')}</div>
-        <div class="row" style="margin-top:14px">${selectHtml('accSec', 'Todos os setores de uso', sectors, S.accSector || '')}<div class="seg" id="itemSeg">${[['all', 'Todos'], ['pending', 'Pendentes'], ['nc', 'Com NC'], ...(cnt.missing ? [['missing', 'Fora do último PDF']] : [])].map(([k, l]) => `<button data-f="${k}" class="${S.itemFilter === k ? 'on' : ''}">${l}</button>`).join('')}</div><span class="spacer"></span><button class="btn sm ghost" data-act="expand-all">Abrir todos</button><button class="btn sm ghost" data-act="collapse-all">Recolher</button></div>
+        <div class="row" style="margin-top:14px"><details class="msel" id="accSecBox"><summary class="select">${S.accSector.length ? (S.accSector.length === 1 ? esc(S.accSector[0]) : S.accSector.length + ' setores') : 'Todos os setores de uso'}</summary><div class="msel-list">${sectors.map((x) => `<label><input type="checkbox" value="${esc(x)}" ${S.accSector.includes(x) ? 'checked' : ''}> ${esc(x)}</label>`).join('')}</div></details><select class="select" id="itemOrder" aria-label="Ordem dos itens"><option value="padrao" ${S.itemOrder === 'padrao' ? 'selected' : ''}>Ordem padrão da conta</option><option value="alfa" ${S.itemOrder === 'alfa' ? 'selected' : ''}>Ordem alfabética</option></select>${S.accSector.length || S.itemFilter !== 'all' ? '<button class="btn sm ghost" type="button" id="accClear">Limpar filtros</button>' : ''}<div class="seg" id="itemSeg">${[['all', 'Todos'], ['pending', 'Pendentes'], ['nc', 'Com NC'], ...(cnt.missing ? [['missing', 'Fora do último PDF']] : [])].map(([k, l]) => `<button data-f="${k}" class="${S.itemFilter === k ? 'on' : ''}">${l}</button>`).join('')}</div><span class="spacer"></span><button class="btn sm ghost" data-act="expand-all">Abrir todos</button><button class="btn sm ghost" data-act="collapse-all">Recolher</button></div>
       </div>
       <div id="groups">${renderItemsView(d)}</div>
     </section>
@@ -764,7 +780,14 @@ async function accountPage(att) {
   const redraw = () => { $('#groups').innerHTML = renderItemsView(S.account); };
   $('#accView').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; S.accView = b.dataset.f; accountPage(att).catch((x) => toast(x.message, 'error')); });
   $('#itemSeg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; S.itemFilter = b.dataset.f; $$('#itemSeg button').forEach((x) => x.classList.toggle('on', x === b)); redraw(); });
-  $('#accSec').addEventListener('change', (e) => { S.accSector = e.target.value; if (S.accSector) S.expanded[a.id].add(S.accSector); redraw(); });
+  $('#accSecBox').addEventListener('change', (e) => {
+    S.accSector = $$('#accSecBox input:checked').map((x) => x.value); S.accSector.forEach((x) => S.expanded[a.id].add(x));
+    // 2.7.4: continua no dia escolhido se ele tiver itens do setor filtrado.
+    if (!items.some((i) => (i.item_date || '') === S.selDay[a.id] && secPass(i))) S.selDay[a.id] = '*';
+    accountPage(att).catch((x) => toast(x.message, 'error'));
+  });
+  $('#itemOrder').addEventListener('change', (e) => { S.itemOrder = e.target.value; try { localStorage.setItem('lumen.itemorder', S.itemOrder); } catch { /* sem armazenamento */ } redraw(); });
+  $('#accClear')?.addEventListener('click', () => { S.accSector = []; S.itemFilter = 'all'; S.selDay[a.id] = '*'; accountPage(att).catch((x) => toast(x.message, 'error')); });
 }
 const SEM_SETOR = 'Setor não informado';
 const jsonList = (v) => { try { const x = JSON.parse(v || '[]'); return Array.isArray(x) ? x : []; } catch (_) { return []; } };
@@ -784,10 +807,39 @@ const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'jul
 const dayLong = (k) => { const [y, m, dd] = k.split('-'); return `${WDAY_LONG[new Date(Date.UTC(+y, +m - 1, +dd)).getUTCDay()]}, ${+dd} de ${MONTHS[+m - 1]} de ${y}`; };
 const dayShort = (k) => (k ? k.split('-').reverse().slice(0, 2).join('/') : 'sem data');
 /** Item lançado (pelo PDF) depois que o dia dele foi auditado. */
-const isRetro = (i, d) => { const x = d.dayIndex?.[i.item_date || '']; return !!x && i.source === 'pdf' && i.item_status === 'Não auditado' && i.created_at > x.audited_at; };
+const isRetro = (i, d) => { if (i.source !== 'pdf' || i.item_status !== 'Não auditado') return false; const k = i.item_date || ''; return [d.dayIndex?.[k], d.secIndex?.[`${k}|${secOf(i)}`]].some((x) => x && i.created_at > x.audited_at); };
+/** 2.7.4: setores que ainda têm item pendente no dia (ignora o filtro da tela). */
+function pendSectors(d, k) {
+  const m = new Map();
+  for (const i of d.items) if ((i.item_date || '') === k && i.item_status === 'Não auditado') m.set(secOf(i), (m.get(secOf(i)) || 0) + 1);
+  return [...m].sort((x, y) => (x[0] === SEM_SETOR) - (y[0] === SEM_SETOR) || x[0].localeCompare(y[0], 'pt-BR'));
+}
+const listAnd = (a) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} e ${a[a.length - 1]}`);
+const secsLabel = (a) => (a.length === 1 ? (a[0] === SEM_SETOR ? 'itens sem setor' : a[0]) : `${a.length} setores`);
+/** Linha "Falta neste dia": cada setor pendente é um atalho para o filtro. */
+function pendChips(d, k) {
+  const ps = pendSectors(d, k);
+  if (!ps.length || (ps.length === 1 && S.accSector.length === 1 && S.accSector[0] === ps[0][0])) return '';
+  return `<div class="pend-secs"><span>Setores pendentes ${k ? 'neste dia' : 'sem data'}:</span>${ps.map(([s, n]) => `<button type="button" class="ps${S.accSector.includes(s) ? ' on' : ''}" data-act="sec-pick" data-sec="${esc(s)}" data-day="${esc(k)}" title="Filtrar por ${esc(s)}">${esc(s)} <b>${n}</b></button>`).join('')}</div>`;
+}
+/** Botão de auditar o dia. Com setor filtrado, audita só os setores que estão na tela. */
+function dayAuditBtn(k, all, sm) {
+  if (!can('audit.items')) return '';
+  const pend = all.filter((i) => i.item_status === 'Não auditado' && !i.nc_count), miss = all.filter((i) => i.missing_in_last_pdf).length;
+  if (!pend.length && !miss) return '';
+  const cls = `btn${sm ? ' sm' : ''} success`, off = miss ? `disabled title="Decida antes os ${miss} item(ns) fora do último PDF"` : '';
+  const when = k ? `de ${dayShort(k)}` : 'sem data';
+  if (!S.accSector.length) return `<button class="${cls}" data-act="audit-day" data-day="${esc(k)}" data-n="${pend.length}" ${off}>${ic('check')}Auditar lançamentos ${when}</button>`;
+  const secs = [...new Set((pend.length ? pend : all).map(secOf))];
+  return `<button class="${cls} wrap" data-act="audit-sector" data-scope="day" data-day="${esc(k)}" data-secs="${esc(JSON.stringify(secs))}" ${off}>${ic('check')}<span>Auditar ${esc(secsLabel(secs))} ${when}</span></button>`;
+}
 function dayState(k, all, d) {
   const x = d.dayIndex?.[k], pend = all.filter((i) => i.item_status === 'Não auditado').length, retro = all.filter((i) => isRetro(i, d)).length;
   if (retro) return { cls: 'amber', label: `${plural(retro, 'item lançado', 'itens lançados')} depois da auditoria`, retro };
+  if (!pend && S.accSector.length) {
+    const secs = [...new Set(all.map(secOf))], left = pendSectors(d, k);
+    if (left.length) return { cls: 'green', label: `${secs.length === 1 ? secs[0] : `${secs.length} setores`}: auditado`, retro: 0, partial: left.length };
+  }
   if (!pend) return { cls: 'green', label: x ? `Auditado em ${fmtDT(x.audited_at).slice(0, 10)}${x.audited_by ? ` por ${x.audited_by.split(' ')[0]}` : ''}` : 'Auditado', retro: 0 };
   return { cls: 'amber plain', label: 'Pendente', retro: 0 };
 }
@@ -822,50 +874,51 @@ function renderItemsView(d) {
 /** 2.2: coluna de dias da conta. */
 function railHtml(d) {
   const aid = d.account.id, sel = S.selDay[aid];
-  const allPend = d.items.filter((i) => i.item_status === 'Não auditado').length;
+  const vis = d.items.filter(secPass);
+  const allPend = vis.filter((i) => i.item_status === 'Não auditado').length;
   const btn = (k, title, sub, st, cls) => `<button type="button" class="rd${sel === k ? ' on' : ''}" data-dsel="${esc(k)}" ${sel === k ? 'aria-current="true"' : ''}><span class="rd-dot ${cls}"></span><span class="rd-t"><b>${esc(title)}</b><small>${sub}</small><span class="rd-st ${cls}">${esc(st)}</span></span></button>`;
-  return btn('*', 'Todos os dias', `${plural(d.items.length, 'item', 'itens')}`, allPend ? plural(allPend, 'pendente', 'pendentes') : 'Tudo auditado', allPend ? 'pend' : 'ok') + dayKeys(d.items).map((k) => {
-    const all = d.items.filter((i) => (i.item_date || '') === k);
+  return btn('*', 'Todos os dias', `${plural(vis.length, 'item', 'itens')}`, allPend ? plural(allPend, 'pendente', 'pendentes') : S.accSector.length && d.items.some((i) => i.item_status === 'Não auditado') ? 'Filtro auditado' : 'Tudo auditado', allPend ? 'pend' : 'ok') + dayKeys(vis).map((k) => {
+    const all = vis.filter((i) => (i.item_date || '') === k);
     const done = all.filter((i) => i.item_status !== 'Não auditado').length;
     const st = dayState(k, all, d);
     const subtotal = all.reduce((s, i) => s + Number(i.billed_total_value || i.quantity * i.billed_unit_value || 0), 0);
-    const cls = st.retro ? 'retro' : st.cls === 'green' ? 'ok' : 'pend';
-    const lab = st.retro ? plural(st.retro, 'item novo', 'itens novos') : st.cls === 'green' ? 'Auditado' : `${done} de ${all.length}`;
+    const cls = st.retro ? 'retro' : st.cls === 'green' && !st.partial ? 'ok' : 'pend';
+    const lab = st.retro ? plural(st.retro, 'item novo', 'itens novos') : st.partial ? `Falta ${plural(st.partial, 'outro setor', 'outros setores')}` : st.cls === 'green' ? 'Auditado' : `${done} de ${all.length}`;
     return btn(k, k ? dayName(k).replace(/\/(\d{4})$/, '') : 'Sem data de lançamento', `${plural(all.length, 'item', 'itens')} · ${money(subtotal)}`, lab, cls);
   }).join('');
 }
 /** 2.1: Data › Tipo de item › Item. */
 function renderDays(d, exp) {
   if (!d.items.length) return renderGroups(d, new Set());
-  const canA = can('audit.items');
   const sel = S.selDay[d.account.id];
   const solo = sel !== undefined && sel !== '*';
-  const html = dayKeys(d.items).filter((k) => !solo || k === sel).map((k) => {
-    const all = d.items.filter((i) => (i.item_date || '') === k);
+  const html = dayKeys(d.items.filter(secPass)).filter((k) => !solo || k === sel).map((k) => {
+    const all = d.items.filter((i) => (i.item_date || '') === k && secPass(i));
     const its = all.filter(itemMatches);
     if (!its.length) return '';
     const done = all.filter((i) => i.item_status !== 'Não auditado').length;
     const subtotal = all.reduce((s, i) => s + Number(i.billed_total_value || i.quantity * i.billed_unit_value || 0), 0);
     const st = dayState(k, all, d);
-    const open = exp.has(k) || S.itemFilter !== 'all' || !!S.accSector;
-    const pendNoNc = all.filter((i) => i.item_status === 'Não auditado' && !i.nc_count).length;
-    const missing = all.filter((i) => i.missing_in_last_pdf).length;
+    const open = exp.has(k) || S.itemFilter !== 'all' || S.accSector.length > 0;
     const typeOf = (i) => i.product_type || 'Outros';
     const groups = PTYPES.filter((t) => its.some((i) => typeOf(i) === t));
     const byTime = (x, y) => (x.item_time || '').localeCompare(y.item_time || '') || x.id - y.id;
-    const auditBtn = canA && (pendNoNc || missing) ? `<button class="btn success" data-act="audit-day" data-day="${esc(k)}" data-n="${pendNoNc}" ${missing ? `disabled title="Decida antes os ${missing} item(ns) fora do último PDF"` : ''}>${ic('check')}Auditar lançamentos ${k ? `de ${dayShort(k)}` : 'sem data'}</button>` : '';
-    if (solo) return `<div class="day-solo${st.retro ? ' has-retro' : ''}"><div class="day-solo-h"><div><h3>${esc(k ? dayLong(k) : 'Sem data de lançamento')}</h3><p>${plural(all.length, 'item', 'itens')} · ${money(subtotal)} · <span class="tag ${st.cls}">${esc(st.label)}</span>${all.length - done ? ` · ainda ${all.length - done === 1 ? 'falta 1 item' : `faltam ${all.length - done} itens`} neste dia` : ''}</p></div>${auditBtn}</div>
-      <div class="items">${groups.map((g) => typeBlock(k, g, its.filter((i) => typeOf(i) === g).sort(byTime), 'date')).join('')}</div></div>`;
+    const auditBtn = dayAuditBtn(k, all, !solo), chips = pendChips(d, k);
+    if (solo) return `<div class="day-solo${st.retro ? ' has-retro' : ''}"><div class="day-solo-h"><div><h3>${esc(k ? dayLong(k) : 'Sem data de lançamento')}</h3><p>${plural(all.length, 'item', 'itens')} · ${money(subtotal)} · <span class="tag ${st.cls}">${esc(st.label)}</span>${all.length - done ? ` · ainda ${all.length - done === 1 ? 'falta 1 item' : `faltam ${all.length - done} itens`} ${S.accSector.length ? 'no filtro' : 'neste dia'}` : ''}</p></div>${auditBtn}</div>${chips}
+      <div class="items">${groups.map((g) => typeBlock(k, g, sortItems(its.filter((i) => typeOf(i) === g), byTime), 'date')).join('')}</div></div>`;
     return `<div class="group day${open ? ' open' : ''}${st.retro ? ' has-retro' : ''}"><div class="day-h">
       <button class="group-h" data-day="${esc(k)}" aria-expanded="${open}">${ic('chevron').replace('<svg', '<svg class="chev"')}<div><b>${esc(dayName(k))}</b><br><small>${plural(all.length, 'item', 'itens')} · ${money(subtotal)}</small></div><span class="tag ${st.cls}">${esc(st.label)}</span><span class="mini"><small>${done}/${all.length}</small><span class="mini-track"><i style="width:${pct(done, all.length)}%"></i></span></span></button>
-      ${canA && (pendNoNc || missing) ? `<button class="btn sm success" data-act="audit-day" data-day="${esc(k)}" data-n="${pendNoNc}" ${missing ? `disabled title="Decida antes os ${missing} item(ns) fora do último PDF"` : ''}>${ic('check')}Auditar lançamentos ${k ? `de ${dayShort(k)}` : 'sem data'}</button>` : ''}</div>
-      ${open ? `<div class="items">${groups.map((g) => typeBlock(k, g, its.filter((i) => typeOf(i) === g).sort(byTime), 'date')).join('')}</div>` : ''}</div>`;
+      ${auditBtn}</div>${chips}
+      ${open ? `<div class="items">${groups.map((g) => typeBlock(k, g, sortItems(its.filter((i) => typeOf(i) === g), byTime), 'date')).join('')}</div>` : ''}</div>`;
   }).join('');
   return html || '<div class="empty">Nenhum item neste filtro.</div>';
 }
 const groupNames = (items) => [...new Set(items.map(secOf))];
+/** 2.7.0: filtro de setor de uso (vários), vale para a lista, a coluna de dias e os totais exibidos. */
+const secPass = (i) => !S.accSector?.length || S.accSector.includes(secOf(i));
+const sortItems = (arr, std) => (S.itemOrder === 'alfa' ? [...arr].sort((x, y) => String(x.description || '').localeCompare(String(y.description || ''), 'pt-BR', { sensitivity: 'base' }) || x.id - y.id) : std ? [...arr].sort(std) : arr);
 function itemMatches(i) {
-  if (S.accSector && secOf(i) !== S.accSector) return false;
+  if (!secPass(i)) return false;
   const f = S.itemFilter;
   if (f === 'pending') return i.item_status === 'Não auditado';
   if (f === 'nc') return i.item_status === 'Auditado com NC';
@@ -874,7 +927,7 @@ function itemMatches(i) {
 }
 /** Itens em árvore: Setor de uso › Grupo › Item. */
 function renderGroups(d, exp) {
-  if (!d.items.length) return `<div class="empty"><b>Esta conta ainda não tem itens</b>Atualize pelo PDF ou inclua os itens manualmente.${can('accounts.manage') ? `<br><button class="btn primary" data-act="add-item">${ic('plus')}Incluir item</button>` : ''}</div>`;
+  if (!d.items.length) return `<div class="empty"><b>Esta conta ainda não tem itens</b>Atualize pelo PDF para trazer os itens.</div>`;
   const sectors = [...new Set(d.items.map(secOf))].sort((x, y) => (x === SEM_SETOR) - (y === SEM_SETOR) || x.localeCompare(y, 'pt-BR'));
   const html = sectors.map((sc) => {
     const all = d.items.filter((i) => secOf(i) === sc);
@@ -883,11 +936,13 @@ function renderGroups(d, exp) {
     const done = all.filter((i) => i.item_status !== 'Não auditado').length;
     const unsent = all.filter((i) => d.unsentByItem[i.id]).length;
     const subtotal = all.reduce((s, i) => s + Number(i.billed_total_value || i.quantity * i.billed_unit_value || 0), 0);
-    const open = exp.has(sc) || S.itemFilter !== 'all' || !!S.accSector;
+    const open = exp.has(sc) || S.itemFilter !== 'all' || S.accSector.length > 0;
     const typeOf = (i) => i.product_type || 'Outros';
     const groups = PTYPES.filter((t) => its.some((i) => typeOf(i) === t));
-    return `<div class="group sector${open ? ' open' : ''}"><button class="group-h" data-group="${esc(sc)}" aria-expanded="${open}">${ic('chevron').replace('<svg', '<svg class="chev"')}<div><b>${secTxt(sc)}</b><br><small>${all.length} itens · ${money(subtotal)}${unsent ? ` · <span style="color:var(--coral)">${unsent} com NC a encaminhar</span>` : ''}</small></div><span class="mini"><small>${done}/${all.length}</small><span class="mini-track"><i style="width:${pct(done, all.length)}%"></i></span></span></button>
-      ${open ? `<div class="items">${groups.map((g) => typeBlock(sc, g, its.filter((i) => typeOf(i) === g), 'sector')).join('')}</div>` : ''}</div>`;
+    const pend = all.filter((i) => i.item_status === 'Não auditado' && !i.nc_count).length, miss = all.filter((i) => i.missing_in_last_pdf).length;
+    const audit = can('audit.items') && (pend || miss) ? `<button class="btn sm success wrap" data-act="audit-sector" data-scope="all" data-secs="${esc(JSON.stringify([sc]))}" ${miss ? `disabled title="Decida antes os ${miss} item(ns) fora do último PDF"` : ''}>${ic('check')}<span>Auditar ${sc === SEM_SETOR ? 'itens sem setor' : `setor ${esc(sc)}`}</span></button>` : '';
+    return `<div class="group sector${open ? ' open' : ''}"><div class="sec-h"><button class="group-h" data-group="${esc(sc)}" aria-expanded="${open}">${ic('chevron').replace('<svg', '<svg class="chev"')}<div><b>${secTxt(sc)}</b><br><small>${all.length} itens · ${money(subtotal)}${unsent ? ` · <span style="color:var(--coral)">${unsent} com NC a encaminhar</span>` : ''}</small></div><span class="mini"><small>${done}/${all.length}</small><span class="mini-track"><i style="width:${pct(done, all.length)}%"></i></span></span></button>${audit}</div>
+      ${open ? `<div class="items">${groups.map((g) => typeBlock(sc, g, sortItems(its.filter((i) => typeOf(i) === g)), 'sector')).join('')}</div>` : ''}</div>`;
   }).join('');
   return html || '<div class="empty">Nenhum item neste filtro.</div>';
 }
@@ -954,7 +1009,7 @@ function ncFilterBar(base, F, { scope, saved, extraSeg = '' }) {
       ${selectHtml('fSev', 'Todas as gravidades', SEVERITY, F.severity)}
       <select class="select" id="fType" aria-label="Tipo"><option value="">Todos os tipos</option><option value="cobranca_existente" ${F.type === 'cobranca_existente' ? 'selected' : ''}>Item da conta</option><option value="cobranca_ausente" ${F.type === 'cobranca_ausente' ? 'selected' : ''}>Cobrança ausente</option></select>
     </div>
-    <div class="toolbar">${can('view.all') ? segHtml('fArea', [['', 'Assistência e Apoio'], ['Assistência', 'Assistência'], ['Apoio', 'Apoio']], F.area) : ''}${extraSeg}${segHtml('fDays', PERIOD_SEG, F.days)}<span class="spacer"></span><span class="muted" id="fCount"></span>${scope ? savedFiltersHtml(scope, saved?.id) : ''}</div>`;
+    <div class="toolbar">${can('view.all') ? segHtml('fArea', [['', 'Assistência e Apoio'], ['Assistência', 'Assistência'], ['Apoio', 'Apoio']], F.area) : ''}${extraSeg}${segHtml('fDays', PERIOD_SEG, F.days)}<span class="spacer"></span><span class="muted" id="fCount"></span><button class="btn sm ghost" type="button" id="fClear">Limpar filtros</button>${scope ? savedFiltersHtml(scope, saved?.id) : ''}</div>`;
 }
 function ncFilterMatch(n, F) {
   const q = (F.q || '').toLocaleLowerCase('pt-BR'), s0 = sinceDays(F.days);
@@ -964,6 +1019,12 @@ function ncFilterMatch(n, F) {
   return true;
 }
 function wireNcFilters(F, apply) {
+  $('#fClear')?.addEventListener('click', () => {
+    for (const k of Object.keys(F)) F[k] = '';
+    $$('.toolbar select.select, .toolbar input.input').forEach((x) => { if (['fSector', 'fReason', 'fProf', 'fAud', 'fSev', 'fType', 'fQ'].includes(x.id)) x.value = ''; });
+    $$('#fArea, #fDays, #fSub').forEach((g) => $$('button', g).forEach((x) => x.classList.toggle('on', (x.dataset.f ?? '') === '')));
+    apply();
+  });
   for (const [id, k] of [['fSector', 'sector'], ['fReason', 'reason'], ['fProf', 'professional'], ['fAud', 'auditor'], ['fType', 'type'], ['fSev', 'severity']]) $('#' + id)?.addEventListener('change', (e) => { F[k] = e.target.value; apply(); });
   $('#fQ').addEventListener('input', (e) => { F.q = e.target.value.trim(); apply(); });
   for (const [id, k] of [['fArea', 'area'], ['fDays', 'days'], ['fSub', 'sub']]) $('#' + id)?.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; $$(`#${id} button`).forEach((x) => x.classList.toggle('on', x === b)); F[k] = b.dataset.f; apply(); });
@@ -982,7 +1043,7 @@ async function flowNcPage(stage) {
   $('#content').innerHTML = `
   ${flowBar(stage)}${flowGuide(stage)}
   <div class="page-head slim"><div><h2>${STAGE_TEXT[stage][0]}</h2></div>
-    ${stage === 'encaminhar' && wf ? `<button class="btn primary" id="fwdSel" disabled>${ic('send')}Encaminhar selecionadas</button>` : ''}${stage === 'correcao' && wf ? `<button class="btn wa" id="waSum">${ic('send')}Enviar resumo ao gestor</button>` : ''}</div>
+    ${stage === 'encaminhar' && wf ? `<button class="btn primary" id="fwdSel" disabled>${ic('send')}Encaminhar selecionadas</button>` : ''}${stage === 'correcao' && can('ncs.respond') ? `<button class="btn primary" id="valSel" disabled>${ic('send')}Enviar selecionadas para validação</button>` : ''}${stage === 'correcao' && wf ? `<button class="btn wa" id="waSum">${ic('send')}Enviar resumo ao gestor</button>` : ''}</div>
   <section class="surface">${ncFilterBar(base, F, { scope, saved, extraSeg: subSeg ? segHtml('fSub', subSeg, F.sub) : '' })}<div id="ncWrap"></div></section>`;
   window.__flowFilter = () => ({ ...F });
   const sel = new Set();
@@ -991,8 +1052,12 @@ async function flowNcPage(stage) {
       !F.sub || (F.sub === 'vencido' && n.deadline_state === 'vencido') || (F.sub === 'devolvida' && n.status === 'Devolvida')
       || (F.sub === 'solucionada' && n.status === 'Resolvida') || (F.sub === 'glosada' && n.status === 'Encerrada como glosa')));
     $('#fCount').textContent = `${rows.length} de ${base.length}`;
-    $('#ncWrap').innerHTML = flowTable(stage, rows, sel);
-    const upd = () => { const b = $('#fwdSel'); if (b) { b.disabled = !sel.size; b.innerHTML = `${ic('send')}Encaminhar selecionadas${sel.size ? ` (${sel.size})` : ''}`; } };
+    $('#ncWrap').innerHTML = flowTable(stage, rows, sel) + (($('#fwdSel') || $('#valSel')) && rows.length ? `<div class="sel-bar"><span class="muted" id="selCount2"></span><button class="btn primary" id="selBottom" disabled></button></div>` : '');
+    const upd = () => { const b = $('#fwdSel'); if (b) { b.disabled = !sel.size; b.innerHTML = `${ic('send')}Encaminhar selecionadas${sel.size ? ` (${sel.size})` : ''}`; } const v = $('#valSel'); if (v) { v.disabled = !sel.size; v.innerHTML = `${ic('send')}Enviar selecionadas para validação${sel.size ? ` (${sel.size})` : ''}`; }
+      const bb = $('#selBottom'), top = $('#fwdSel') || $('#valSel');
+      if (bb && top) { bb.innerHTML = top.innerHTML; bb.disabled = !sel.size; bb.onclick = () => top.click(); }
+      const sb = $('.sel-bar'); if (sb) sb.hidden = !sel.size;
+      const c2 = $('#selCount2'); if (c2) c2.textContent = sel.size ? plural(sel.size, 'NC selecionada', 'NCs selecionadas') : ''; };
     $$('[data-sel]').forEach((cb) => cb.addEventListener('change', () => { cb.checked ? sel.add(Number(cb.dataset.sel)) : sel.delete(Number(cb.dataset.sel)); upd(); }));
     $('#selAll')?.addEventListener('change', (e) => { $$('[data-sel]').forEach((cb) => { cb.checked = e.target.checked; e.target.checked ? sel.add(Number(cb.dataset.sel)) : sel.delete(Number(cb.dataset.sel)); }); upd(); });
     upd();
@@ -1001,6 +1066,16 @@ async function flowNcPage(stage) {
   $('#fwdSel')?.addEventListener('click', async () => {
     try { const r = await post('/api/ncs/forward-many', { ids: [...sel] }); toast(`${r.forwarded} NC(s) encaminhada(s) aos setores. O prazo começou a contar.`); render(); }
     catch (err) { toast(err.message, 'error'); }
+  });
+  $('#valSel')?.addEventListener('click', async (e) => {
+    const ids = [...sel]; if (!ids.length) return;
+    if (!(await confirmDialog('Enviar para validação', `Enviar ${plural(ids.length, 'NC', 'NCs')} para validação da auditoria? Vai com a descrição "Corrigido pelo setor".`, 'Enviar'))) return;
+    e.currentTarget.disabled = true;
+    try {
+      const r = await post('/api/ncs/respond-many', { ids });
+      toast(`${plural(r.sent, 'NC enviada', 'NCs enviadas')} para validação.${r.skipped.length ? ` ${plural(r.skipped.length, 'não foi enviada', 'não foram enviadas')}: ${[...new Set(r.skipped.map((x) => x.why))].join('; ')}.` : ''}`, r.skipped.length ? 'error' : undefined);
+      render();
+    } catch (err) { toast(err.message, 'error'); render(); }
   });
   wireNcFilters(F, apply);
   wireSavedFilters(scope);
@@ -1014,8 +1089,9 @@ const deleteNcButton = (n) => (!canDeleteNc() ? '' : n.pending_deletion ? '<span
   : `<button class="btn sm danger icon-only" data-act="delete-record" data-kind="nc" data-id="${n.id}" title="${deleteNcLabel()}" aria-label="${deleteNcLabel()} #${n.id}">${ic('trash')}</button>`);
 function flowTable(stage, rows, sel) {
   const wf = can('ncs.workflow'), gl = can('ncs.glosa');
-  const cols = stage === 'encaminhar' ? 8 : 7;
-  const head = `${stage === 'encaminhar' && wf ? '<th style="width:36px"><input type="checkbox" id="selAll" aria-label="Selecionar todas"></th>' : ''}<th>NC</th><th>Paciente</th><th>Item, motivo e quem gerou</th><th>Setor</th><th>${stage === 'concluidas' ? 'Desfecho' : stage === 'encaminhar' ? 'Registrada' : 'Prazo'}</th><th class="n">Valor</th><th class="n"></th>`;
+  const bulk = (stage === 'encaminhar' && wf) || (stage === 'correcao' && can('ncs.respond'));
+  const cols = bulk ? 8 : 7;
+  const head = `${bulk ? '<th style="width:36px"><input type="checkbox" id="selAll" aria-label="Selecionar todas"></th>' : ''}<th>NC</th><th>Paciente</th><th>Item, motivo e quem gerou</th><th>Setor</th><th>${stage === 'concluidas' ? 'Desfecho' : stage === 'encaminhar' ? 'Registrada' : 'Prazo'}</th><th class="n">Valor</th><th class="n"></th>`;
   const act = (n) => {
     if (stage === 'correcao') return `${wf ? `<button class="btn sm wa" data-act="wa-nc" data-id="${n.id}" title="Avisar o responsável do setor">${ic('send')}WhatsApp</button>` : ''}${canSend(n) ? sendButton(n) : ''}${gl && n.deadline_state === 'vencido' ? `<button class="btn sm danger" data-act="row-glosa" data-id="${n.id}">Glosar</button>` : ''}`;
     if (stage === 'validar' && wf) return `<button class="btn sm success" data-act="row-validate" data-id="${n.id}">${ic('check')}Validar</button><button class="btn sm" data-act="row-return" data-id="${n.id}">${ic('back')}Devolver</button>${gl ? `<button class="btn sm danger" data-act="row-glosa" data-id="${n.id}">Glosar</button>` : ''}`;
@@ -1024,7 +1100,7 @@ function flowTable(stage, rows, sel) {
   const actAll = (n) => act(n) + deleteNcButton(n);
   const resp = (n) => (stage === 'validar' && n.latest_response ? `<span class="sub" style="color:var(--ink)">“${esc(String(n.latest_response).slice(0, 140))}”${n.latest_attachment ? ` · <a href="/uploads/${encodeURIComponent(n.latest_attachment)}" target="_blank" rel="noopener">anexo</a>` : ''}</span>` : '');
   return `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rows.length ? rows.map((n) => `<tr class="click" tabindex="0" data-nc="${n.id}">
-    ${stage === 'encaminhar' && wf ? `<td><input type="checkbox" data-sel="${n.id}" ${sel.has(n.id) ? 'checked' : ''} aria-label="Selecionar NC ${n.id}"></td>` : ''}
+    ${bulk ? `<td>${stage === 'correcao' && !(canSend(n) && !n.needs_justification) ? '' : `<input type="checkbox" data-sel="${n.id}" ${sel.has(n.id) ? 'checked' : ''} aria-label="Selecionar NC ${n.id}">`}</td>` : ''}
     <td><b>#${n.id}</b>${n.severity ? `<span class="sub">gravidade ${esc(n.severity).toLowerCase()}</span>` : ''}</td>
     <td><span class="att-cell">${esc(n.attendance)}</span><span class="sub">${esc(n.patient)}</span></td>
     <td>${esc(itemText(n))}<span class="sub">${esc(n.reason)} · gerada por ${byWho(n)}</span>${resp(n)}</td>
@@ -1119,6 +1195,7 @@ async function myNcsPage(tab) {
   const head = { corrigir: area ? 'Em correção nas equipes' : 'A corrigir', enviadas: 'Em validação', solucionadas: 'Concluídas' }[tab];
   const lsKey = 'lumen.ncdate.' + (S.user.username || S.user.id || '');
   let by0 = 'launch'; try { by0 = localStorage.getItem(lsKey) === 'reg' ? 'reg' : 'launch'; } catch { /* sem armazenamento */ }
+  const SELN = new Set();
   const R = (S.ncRail ||= { view: 'date', sel: '*', by: by0 });
   R.multi = area || (S.user.sectors || []).length > 1; if (!R.multi) R.view = 'date'; R.by = R.by || by0; R.sel = '*';
   $('#content').innerHTML = `
@@ -1145,12 +1222,30 @@ async function myNcsPage(tab) {
     const keyOf = (n) => (R.view === 'sector' ? n.sector || '' : ncDayKey(n, R.by));
     const rows = base.filter((n) => ncFilterMatch(n, F) && (R.sel === '*' || keyOf(n) === R.sel));
     $('#fCount').textContent = `${rows.length} de ${base.length}`;
-    $('#ncWrap').innerHTML = `<div class="table-wrap"><table><thead><tr><th>NC</th><th>Paciente</th><th>O que corrigir</th><th>${tab === 'solucionadas' ? 'Desfecho' : 'Prazo'}</th><th class="n"></th></tr></thead><tbody>${rows.length ? rows.map((n) => `<tr class="click" tabindex="0" data-nc="${n.id}">
+    const bulk = tab === 'corrigir' && rows.some(canSend);
+    const okRows = rows.filter((n) => canSend(n) && !n.needs_justification);
+    for (const id of [...SELN]) if (!rows.some((n) => n.id === id)) SELN.delete(id);
+    $('#ncWrap').innerHTML = `<div class="table-wrap"><table><thead><tr>${bulk ? `<th style="width:34px"><input type="checkbox" id="selAll" aria-label="Selecionar todas as NCs que não exigem justificativa" ${okRows.length && okRows.every((n) => SELN.has(n.id)) ? 'checked' : ''}></th>` : ''}<th>NC</th><th>Paciente</th><th>O que corrigir</th><th>${tab === 'solucionadas' ? 'Desfecho' : 'Prazo'}</th><th class="n"></th></tr></thead><tbody>${rows.length ? rows.map((n) => `<tr class="click" tabindex="0" data-nc="${n.id}">
+      ${bulk ? `<td>${canSend(n) ? `<input type="checkbox" data-sel="${n.id}" ${n.needs_justification ? `disabled title="Acima de ${esc(ruleMoney())}: precisa de justificativa, envie esta NC individualmente"` : ''} ${SELN.has(n.id) ? 'checked' : ''} aria-label="Selecionar NC ${n.id}">` : ''}</td>` : ''}
       <td><b>#${n.id}</b>${n.severity ? `<span class="sub">gravidade ${esc(n.severity).toLowerCase()}</span>` : ''}${n.status === 'Devolvida' ? '<span class="tag amber" style="margin-top:4px">Devolvida</span>' : ''}</td>
       <td><span class="att-cell">${esc(n.attendance)}</span><span class="sub">${esc(n.patient)}</span></td>
       <td>${esc(itemText(n))}<span class="sub">${esc(n.reason)}${n.record_location ? ` · local: ${esc(n.record_location)}` : ''} · gerada por ${byWho(n)}</span><span class="sub">${secTxt(n.sector, 'sm')}</span><span class="sub nc-meta">Qtd. NC ${numf(n.quantity)} · lançado ${ncLaunch(n)} · NC ${fmtDT(n.created_at)}${ncUnitValue(n) == null ? '' : ` · unit. ${money(ncUnitValue(n))}`}</span></td>
       <td>${tab === 'solucionadas' ? tag(n.status) : deadlineCell(n)}</td>
-      <td class="n">${canSend(n) ? sendButton(n) : ''}</td></tr>`).join('') : `<tr><td colspan="5"><div class="empty"><b>${tab === 'corrigir' ? 'Nenhuma NC para corrigir' : 'Nada por aqui'}</b>${tab === 'corrigir' ? 'Quando a auditoria encaminhar uma NC para o seu setor, ela aparece aqui.' : ''}</div></td></tr>`}</tbody></table></div>`;
+      <td class="n">${canSend(n) ? sendButton(n) : ''}</td></tr>`).join('') : `<tr><td colspan="6"><div class="empty"><b>${tab === 'corrigir' ? 'Nenhuma NC para corrigir' : 'Nada por aqui'}</b>${tab === 'corrigir' ? 'Quando a auditoria encaminhar uma NC para o seu setor, ela aparece aqui.' : ''}</div></td></tr>`}</tbody></table></div>${bulk ? `<div class="sel-bar"><span class="muted" id="selCount"></span><input class="input" id="selNote" maxlength="300" placeholder="Descrição breve (opcional, vale para todas)" style="max-width:320px"><button class="btn primary" id="selSend" disabled>${ic('send')}Enviar selecionadas</button></div>` : ''}`;
+    const upd = () => { const n = SELN.size; const c = $('#selCount'), b = $('#selSend'); if (c) c.textContent = n ? `${plural(n, 'NC selecionada', 'NCs selecionadas')}` : 'Marque as NCs que já foram corrigidas'; if (b) b.disabled = !n; };
+    upd();
+    $('#selAll')?.addEventListener('change', (e) => { okRows.forEach((n) => (e.target.checked ? SELN.add(n.id) : SELN.delete(n.id))); $$('#ncWrap [data-sel]').forEach((x) => { if (!x.disabled) x.checked = e.target.checked; }); upd(); });
+    $$('#ncWrap [data-sel]').forEach((x) => x.addEventListener('change', () => { x.checked ? SELN.add(Number(x.dataset.sel)) : SELN.delete(Number(x.dataset.sel)); const a = $('#selAll'); if (a) a.checked = okRows.length > 0 && okRows.every((n) => SELN.has(n.id)); upd(); }));
+    $('#selSend')?.addEventListener('click', async (e) => {
+      const ids = [...SELN]; if (!ids.length) return;
+      if (!(await confirmDialog('Enviar para validação', `Enviar ${plural(ids.length, 'NC', 'NCs')} para validação da auditoria?`, 'Enviar'))) return;
+      e.target.disabled = true;
+      try {
+        const r = await post('/api/ncs/respond-many', { ids, response: $('#selNote').value });
+        SELN.clear(); toast(`${plural(r.sent, 'NC enviada', 'NCs enviadas')} para validação.${r.skipped.length ? ` ${plural(r.skipped.length, 'não foi enviada', 'não foram enviadas')} (${[...new Set(r.skipped.map((x) => x.why))].join('; ')}).` : ''}`, r.skipped.length ? 'error' : undefined);
+        await render();
+      } catch (err) { e.target.disabled = false; toast(err.message, 'error'); }
+    });
   };
   $('#waSum')?.addEventListener('click', () => waSummaryModal(base));
   $('#ncView')?.addEventListener('click', (e) => { const b = e.target.closest('[data-f]'); if (!b) return; R.view = b.dataset.f; R.sel = '*'; myNcsPage(tab); });
@@ -1380,7 +1475,7 @@ function toast(msg, type = 'ok', action) {
   el.innerHTML = `${ic(type === 'error' ? 'alert' : 'check')}<span>${esc(msg)}</span>`;
   if (action) { const b = document.createElement('button'); b.className = 't-act'; b.textContent = action.label; b.onclick = () => { action.run(); el.remove(); }; el.appendChild(b); }
   $('#toasts').appendChild(el);
-  setTimeout(() => el.remove(), action ? 8000 : 4500);
+  setTimeout(() => el.remove(), action ? action.ms || 8000 : 4500);
 }
 /** Atualiza a tela atual sem perder filtros: na lista de itens recarrega só a lista. */
 async function refreshView() {
@@ -1410,7 +1505,7 @@ function newAccountModal() {
       if (err.status === 409 && err.data?.in_trash) {
         $('#naMsg').innerHTML = trashNotice(err.data.trash_account_id, err.data.existing_attendance);
       } else if (err.status === 409 && err.data?.existing_attendance) {
-        $('#naMsg').innerHTML = `<div class="info warn" style="margin:16px 0 0;display:flex;align-items:center;justify-content:space-between;gap:12px"><span>${esc(err.message)} Para incluir itens, abra a conta existente.</span><button type="button" class="btn sm primary" data-open="${esc(err.data.existing_attendance)}">Abrir conta ${esc(err.data.existing_attendance)}</button></div>`;
+        $('#naMsg').innerHTML = `<div class="info warn" style="margin:16px 0 0;display:flex;align-items:center;justify-content:space-between;gap:12px"><span>${esc(err.message)} Para atualizar a conta, abra a conta existente.</span><button type="button" class="btn sm primary" data-open="${esc(err.data.existing_attendance)}">Abrir conta ${esc(err.data.existing_attendance)}</button></div>`;
       } else toast(err.message, 'error');
     }
   });
@@ -1420,13 +1515,48 @@ function trashNotice(id, att) {
   return `<div class="info warn" style="margin:16px 0 0;display:flex;align-items:center;justify-content:space-between;gap:12px"><span>O atendimento ${esc(att)} está na lixeira, com todas as análises. ${can('accounts.delete') ? 'Restaure a conta para continuar a auditoria.' : 'Peça a um administrador para restaurá-la.'}</span>${can('accounts.delete') ? `<button type="button" class="btn sm primary" data-act="trash-restore" data-id="${id}" data-att="${esc(att)}">Restaurar conta</button>` : ''}</div>`;
 }
 
+/** 2.7.0: várias contas de uma vez. Cada PDF/CSV é analisado e, se não houver nada a decidir, importado; o resto vai para o resumo. */
+async function importQueue(files) {
+  const bad = files.filter((f) => !/\.(pdf|csv|txt)$/i.test(f.name));
+  $('#impOut').innerHTML = `<div class="info">${plural(files.length, 'arquivo', 'arquivos')} na fila.${bad.length ? ` ${plural(bad.length, 'planilha Excel fica de fora', 'planilhas Excel ficam de fora')} (importe uma a uma).` : ''} Contas novas precisam da modalidade; contas já existentes são atualizadas.</div>
+    <form id="qForm">${modalityChoice('qModality')}</form><div class="row" style="margin-top:12px"><button class="btn primary" id="qGo">Importar a fila</button></div><div id="qLog" style="margin-top:14px"></div>`;
+  $('#impGo').disabled = true;
+  $('#qGo').onclick = async () => {
+    const modality = $('input[name=qModality]:checked')?.value;
+    if (!modality) return toast('Escolha a modalidade para as contas novas: Conta aberta ou Pacote.', 'error');
+    $('#qGo').disabled = true;
+    const res = { novas: [], atualizadas: [], atencao: [], erro: [] };
+    const line = (txt) => { $('#qLog').innerHTML = `<div class="info">${esc(txt)}</div>`; };
+    let i = 0;
+    for (const f of files) {
+      i++; line(`Processando ${i} de ${files.length}: ${f.name}`);
+      if (!/\.(pdf|csv|txt)$/i.test(f.name)) { res.atencao.push([f.name, 'planilha Excel: importe individualmente']); continue; }
+      try {
+        const b64 = await fileToBase64(f);
+        const p = await post('/api/import/pdf/preview', { file_base64: b64 });
+        const cn = p.catalog_new || { sectors: [], groups: [] };
+        if (p.mode === 'trash') { res.atencao.push([f.name, `conta ${p.metadata.attendance} está na lixeira`]); continue; }
+        if (p.mode === 'update' && p.patient_mismatch) { res.atencao.push([f.name, `atendimento ${p.metadata.attendance}: o nome do paciente é diferente da conta existente`]); continue; }
+        if (p.mode === 'create' && p.format !== 'csv') { const ext = p.preview.reduce((t, x) => t + pdfLineTotal(x), 0); if (Math.abs(ext - (Number(p.metadata.total_billed) || 0)) >= 0.02) { res.atencao.push([f.name, `atendimento ${p.metadata.attendance}: a soma dos itens não confere com o total do PDF`]); continue; } }
+        if ((cn.sectors || []).length || (cn.groups || []).length) { res.atencao.push([f.name, `atendimento ${p.metadata.attendance}: traz setores/grupos novos para classificar`]); continue; }
+        const r = await post('/api/import/pdf/confirm', { file_base64: b64, modality, types: p.types.map((t) => t.type) });
+        (p.mode === 'update' ? res.atualizadas : res.novas).push([f.name, `${r.attendance} · ${plural(r.items_imported, 'item', 'itens')}`]);
+      } catch (e) { res.erro.push([f.name, e.message]); }
+    }
+    const blk = (t, list, cls) => list.length ? `<div class="info ${cls}"><b>${t}: ${list.length}</b><ul style="margin:6px 0 0 18px">${list.map(([a, b]) => `<li>${esc(a)} — ${esc(b)}</li>`).join('')}</ul></div>` : '';
+    $('#qLog').innerHTML = `${blk('Contas novas', res.novas, 'ok')}${blk('Contas atualizadas', res.atualizadas, 'ok')}${blk('Precisam de atenção (não foram importadas)', res.atencao, 'warn')}${blk('Com erro', res.erro, 'bad')}<div class="row end" style="margin-top:12px"><button class="btn primary" data-act="close">Fechar</button></div>`;
+    render();
+  };
+}
 function importModal() {
   modal('Importar ou atualizar conta', `<div class="info">PDF da conta (SPData): depois da análise, você marca <b>quais tipos de item</b> importar (Materiais, OPME, Medicamentos, Honorários, Diárias e Taxas, Pacotes, Exames). Se o Registro já existe, a conta é <b>atualizada</b> e só os itens novos entram, sem perder o que já foi auditado. Planilha Excel: você confere o mapeamento das colunas; reimportar não duplica itens.</div>
-    <div class="field"><label for="impFile">Arquivo da conta (PDF, CSV, XLS ou XLSX)</label><input id="impFile" type="file" accept=".pdf,.csv,.txt,.xls,.xlsx,application/pdf,text/csv"></div>
+    <div class="field"><label for="impFile">Arquivo da conta (PDF, CSV, XLS ou XLSX)</label><input id="impFile" type="file" multiple accept=".pdf,.csv,.txt,.xls,.xlsx,application/pdf,text/csv"><small>Para várias contas de uma vez, selecione vários PDFs ou CSVs: eles entram em fila e, no fim, você vê o resumo.</small></div>
     <div class="row" style="margin-top:14px"><button class="btn primary" id="impGo">${ic('search')}Analisar arquivo</button></div><div id="impOut" style="margin-top:18px"></div>`, { wide: true, sub: 'Nada é gravado antes da sua confirmação.' });
   $('#impGo').onclick = async () => {
-    const file = $('#impFile').files[0];
+    const files = [...$('#impFile').files];
+    const file = files[0];
     if (!file) return toast('Selecione um arquivo PDF ou Excel.', 'error');
+    if (files.length > 1) return importQueue(files);
     $('#impGo').disabled = true;
     try {
       const b64 = await fileToBase64(file);
@@ -1696,32 +1826,6 @@ async function missingModal() {
   });
 }
 
-async function addItemModal() {
-  const L = await loadLists();
-  const a = S.account.account;
-  modal('Incluir item na conta', `<form id="aiForm"><div class="grid2">
-    <div class="field"><label for="a1">Grupo</label><select id="a1" name="group">${opts(L.groups || [], 'Não classificado')}</select></div>
-    <div class="field"><label for="a2">Pesquisar no cadastro de referência</label><input id="a2" placeholder="Código ou descrição" autocomplete="off"></div>
-    <div class="field full"><label for="a3">Item de referência</label><select id="a3" name="reference_item_id"><option value="">Item sem referência</option></select></div>
-    <div class="field full"><label for="a4">Descrição *</label><input id="a4" name="description" required></div>
-    <div class="field"><label for="a5">Código</label><input id="a5" name="code"></div>
-    <div class="field"><label for="a6">Quantidade *</label><input id="a6" name="quantity" type="number" min="0.01" step="0.01" value="1" required></div>
-    <div class="field"><label for="a7">Valor unitário faturado (R$)</label><input id="a7" name="billed_unit_value" type="number" min="0" step="0.01" value="0"></div>
-    <div class="field"><label for="a8">Valor unitário de referência (R$)</label><input id="a8" name="reference_unit_value" type="number" min="0" step="0.01" value="0"></div>
-    <div class="field"><label for="a10">Data do lançamento *</label><input id="a10" name="item_date" type="date" required value="${new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10)}"></div>
-    <div class="field"><label for="a9">Setor de uso</label><input id="a9" name="usage_sector" list="sectorList" placeholder="Onde o item foi usado ou realizado"><datalist id="sectorList">${(L.sector || []).map((x) => `<option value="${esc(x)}">`).join('')}</datalist></div>
-  </div></form>`, { wide: true, sub: `Atendimento ${esc(a.attendance)} · o item entra como "Não auditado".`, foot: '<button class="btn" data-act="close">Cancelar</button><button class="btn primary" form="aiForm">Incluir item</button>' });
-  let refs = [];
-  $('#a2').addEventListener('input', debounce(async () => { refs = await api('/api/reference-items?q=' + encodeURIComponent($('#a2').value)); $('#a3').innerHTML = '<option value="">Item sem referência</option>' + refs.map((x) => `<option value="${x.id}">${esc(x.code)} · ${esc(x.name)}</option>`).join(''); }));
-  $('#a3').addEventListener('change', () => { const x = refs.find((r) => String(r.id) === $('#a3').value); if (x) { $('#a4').value = x.name; $('#a5').value = x.code; $('#a8').value = x.reference_value; } });
-  $('#aiForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const d = Object.fromEntries(new FormData(e.target)); d.account_id = a.id;
-    try { const r = await post('/api/account-items', d); closeModal(); await render(); toast('Item incluído como pendente.'); }
-    catch (err) { toast(err.message, 'error'); }
-  });
-}
-
 async function ncDetail(id) {
   const n = await api('/api/ncs/' + id);
   const actions = [];
@@ -1732,6 +1836,7 @@ async function ncDetail(id) {
   if (['Encaminhada', 'Em tratamento', 'Devolvida'].includes(n.status) && can('ncs.respond') && mySector) actions.push(`<button class="btn ${can('ncs.workflow') ? '' : 'primary'}" data-step="respond">${ic('send')}Enviar para validação</button>`);
   if (n.status === 'Aguardando reauditoria' && can('ncs.workflow')) actions.push(`<button class="btn success" data-step="approve">${ic('check')}Validar (solucionada)</button>`, `<button class="btn" data-step="return">Devolver ao setor</button>`);
   if (['Encaminhada', 'Em tratamento', 'Devolvida', 'Aguardando reauditoria'].includes(n.status) && can('ncs.glosa')) actions.push(`<button class="btn danger" data-step="glosa">Classificar como glosa</button>`);
+  if (can('audit.items') && !['Resolvida', 'Encerrada como glosa'].includes(n.status) && (n.status === 'Aberta' || can('view.all'))) actions.push(`<button class="btn" data-step="edit">Editar NC</button>`);
   if ((can('audit.items') || can('ncs.delete') || can('users.manage')) && !n.pending_deletion) actions.push(`<button class="btn ghost" data-act="delete-record" data-kind="nc" data-id="${n.id}">${ic('trash')}${can('ncs.delete') ? 'Excluir' : 'Solicitar exclusão'}</button>`);
   const thread = [
     { who: `Auditoria · ${n.created_by || ''}`, when: n.created_at, text: n.description + (n.evidence_text ? `\nEvidência: ${n.evidence_text}` : ''), file: n.evidence_file, cls: '' },
@@ -1760,6 +1865,22 @@ async function ncDetail(id) {
         const payload = { nc_id: id, response: $('#rTxt').value };
         const f = $('#rFile').files[0]; if (f) { payload.attachment_base64 = await fileToBase64(f); payload.attachment_name = f.name; }
         post('/api/ncs/respond', payload).then((r) => done(r.on_time ? 'Enviada para validação da auditoria (dentro do prazo).' : 'Enviada para validação da auditoria (após o prazo).')).catch(fail);
+      };
+    }
+    if (step === 'edit') {
+      area.innerHTML = `<div class="surface" style="padding:18px"><div class="info">${n.status === 'Aberta' ? 'Esta NC ainda não foi enviada ao setor: pode ser editada livremente.' : 'Esta NC já foi enviada ao setor: só a auditoria edita, e o histórico guarda o antes e o depois.'}</div>
+        <div class="grid2" style="margin-top:12px"><div class="field"><label for="eQ">Quantidade</label><input id="eQ" type="number" step="0.01" min="0.01" value="${esc(String(n.quantity))}"></div>
+        <div class="field"><label for="eV">Valor da NC (R$)</label><input id="eV" type="number" step="0.01" min="0" value="${esc(String(n.potential_value ?? n.billed_value ?? 0))}"><small>Se mudar só a quantidade, o valor acompanha proporcionalmente.</small></div>
+        <div class="field"><label for="eR">Motivo *</label><input id="eR" value="${esc(n.reason)}"></div>
+        <div class="field"><label for="eS">Gravidade</label><select id="eS"><option value="">Não informada</option>${SEVERITY.map((x) => `<option ${n.severity === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+        <div class="field full"><label for="eD">Descrição *</label><textarea id="eD">${esc(n.description)}</textarea></div></div>
+        <div class="row end" style="margin-top:14px"><button class="btn primary" id="eOk">Salvar alterações</button></div></div>`;
+      let vTouched = false; $('#eV').addEventListener('input', () => { vTouched = true; });
+      $('#eQ').addEventListener('input', () => { if (vTouched) return; const q0 = Number(n.quantity) || 0, q = Number($('#eQ').value); if (q0 > 0 && q > 0) $('#eV').value = (Number(n.potential_value || 0) / q0 * q).toFixed(2); });
+      $('#eOk').onclick = () => {
+        const body = { quantity: $('#eQ').value, reason: $('#eR').value, description: $('#eD').value, severity: $('#eS').value };
+        if (vTouched || Number($('#eV').value) !== Number(n.potential_value || 0)) { body.potential_value = $('#eV').value; }
+        api('/api/ncs/' + id, { method: 'PUT', body: JSON.stringify(body) }).then((r) => done(r.changed ? 'NC atualizada. O histórico guardou o antes e o depois.' : 'Nada foi alterado.')).catch(fail);
       };
     }
     if (step === 'approve') {
@@ -1932,7 +2053,7 @@ async function usersPage() {
   const label = Object.fromEntries(USERS.permissions.map((p) => [p.key, p.label]));
   $('#content').innerHTML = `
   <div class="page-head"><div><h2>Usuários e permissões</h2><p>O perfil traz as permissões iniciais e você ajusta o que cada pessoa pode fazer. Usuários não são excluídos, apenas desativados, para preservar o histórico.</p></div>
-    <button class="btn primary" data-act="user-new">${ic('plus')}Novo usuário</button></div>
+    <div class="row"><button class="btn" data-act="loose-names" title="Nomes gravados em NCs antigas que ainda não estão ligados a um usuário">Nomes de auditor sem cadastro</button><button class="btn primary" data-act="user-new">${ic('plus')}Novo usuário</button></div></div>
   <section class="surface"><div class="table-wrap"><table><thead><tr><th>Nome</th><th>Usuário</th><th>Perfil</th><th>Setores</th><th>Último acesso</th><th>Situação</th><th></th></tr></thead><tbody>
     ${USERS.users.map((u) => `<tr class="${u.active ? '' : 'inactive'}"><td><b>${esc(u.full_name)}</b>${u.id === S.user.id ? '<span class="sub">você</span>' : ''}</td><td>${esc(u.username)}</td>
       <td>${esc(u.profile)}${u.custom ? ` <span class="tag custom plain" title="${esc(u.permissions.map((k) => label[k]).join('\n'))}">personalizado</span>` : ''}</td>
@@ -1946,6 +2067,19 @@ async function usersPage() {
   </tbody></table></div></div></section>`;
 }
 
+/** 2.7.0: liga nomes soltos de auditor (texto gravado nas NCs antigas) ao usuário correto. */
+async function looseNamesModal() {
+  const d = await api('/api/auditoria/nomes-soltos');
+  const opts = (sug) => `<option value="">Escolher usuário…</option>${d.users.map((u) => `<option value="${u.id}" ${sug.includes(u.id) ? 'selected' : ''}>${esc(u.name)}${u.active ? '' : ' (inativo)'}</option>`).join('')}`;
+  modal('Nomes de auditor sem cadastro', d.loose.length ? `<p class="muted" style="margin-bottom:12px">Estes nomes foram gravados como texto nas NCs. Ligue cada um ao usuário certo: o ranking passa a seguir o usuário e mostrar o nome do cadastro, sem criar auditor duplicado.</p>
+    <div class="table-wrap"><table><thead><tr><th>Nome gravado</th><th>NCs</th><th>Ligar ao usuário</th><th></th></tr></thead><tbody>${d.loose.map((l, i) => `<tr><td><b>${esc(l.name)}</b></td><td>${l.ncs}</td><td><select class="select" id="ln${i}">${opts(l.suggested || [])}</select></td><td class="n"><button class="btn sm primary" data-ln="${i}">Ligar</button></td></tr>`).join('')}</tbody></table></div>`
+    : '<div class="empty"><b>Tudo ligado</b>Todas as NCs já estão ligadas a um usuário cadastrado.</div>', { wide: true, foot: '<button class="btn" data-act="close">Fechar</button>' });
+  $$('[data-ln]').forEach((b) => b.addEventListener('click', async () => {
+    const i = Number(b.dataset.ln), uid = $('#ln' + i).value;
+    if (!uid) return toast('Escolha o usuário.', 'error');
+    try { const r = await post('/api/auditoria/nomes-soltos', { name: d.loose[i].name, user_id: Number(uid) }); toast(`${plural(r.updated, 'NC ligada', 'NCs ligadas')}.`); closeModal(); looseNamesModal(); } catch (err) { toast(err.message, 'error'); }
+  }));
+}
 function userModal(id) {
   const u = id ? USERS.users.find((x) => x.id === id) : null;
   const perms = new Set(u ? u.permissions : USERS.profiles.Auditor);
@@ -1957,6 +2091,8 @@ function userModal(id) {
     <div class="field"><label for="u3">Perfil-modelo *</label><select id="u3" name="profile">${Object.keys(USERS.profiles).map((p) => `<option ${p === (u?.profile || 'Auditor') ? 'selected' : ''}>${p}</option>`).join('')}</select><small>Ao trocar o perfil, as permissões voltam ao padrão dele.</small></div>
     ${u ? `<div class="field"><label>Situação</label><label class="check" style="height:40px"><input type="checkbox" name="active" ${u.active ? 'checked' : ''} ${isSelf ? 'disabled' : ''}>Usuário ativo</label>${isSelf ? '<small>Você não pode desativar o seu próprio usuário.</small>' : ''}</div>` : `<div class="field"><label for="u4">Senha provisória *</label><input id="u4" name="password" type="text" required autocomplete="off"><small>${PW_HINT} A pessoa troca no primeiro acesso.</small></div>`}
     <div class="field full"><label>Setores pelos quais responde ou que acompanha</label><div class="chips">${USERS.sectors.map((sct) => `<label><input type="checkbox" name="sectors" value="${esc(sct)}" ${u?.sectors.includes(sct) ? 'checked' : ''}>${esc(sct)}</label>`).join('') || '<span class="muted">Nenhum setor cadastrado.</span>'}</div><small>Obrigatório para o perfil Setor e para os gestores assistencial e administrativo.</small></div>
+    <div class="field"><label for="u5">Profissão (tipo de auditor nos indicadores)</label><select id="u5" name="profession"><option value="">Não informada</option>${(USERS.categories || []).map((c) => `<option ${u?.profession === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select><small>Define se o auditor aparece como Enfermeiro, Médico ou Outros no ranking de eficiência.</small></div>
+    <div class="field full"><label>Categorias de profissional que este usuário vê nas NCs</label><div class="chips">${(USERS.categories || []).map((c) => `<label><input type="checkbox" name="view_categories" value="${esc(c)}" ${u?.view_categories?.includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('')}</div><small>Vale só para usuários que não são da auditoria. Junto com os setores marcados acima: a pessoa vê as NCs dos setores dela E das categorias marcadas (ex.: supervisão de Fisioterapia da UTI = setor UTI + categoria Fisioterapia). Nada marcado = todas as categorias.</small></div>
     <div class="field full"><label>Categorias profissionais que coordena</label><div class="chips">${(USERS.categories || []).map((c) => `<label><input type="checkbox" name="categories" value="${esc(c)}" ${u?.categories?.includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('')}</div><small>Para coordenações (ex.: Enfermagem): veem no Relatório mensal as NCs da categoria inteira, em todos os setores.</small></div>
     <div class="field full"><div class="row"><label style="font-size:13px;font-weight:600;color:var(--ink-2)">Permissões</label><span class="spacer"></span><span id="customTag"></span><button type="button" class="btn sm ghost" id="permReset">Restaurar padrão do perfil</button></div>
       <div class="perm-groups" id="permBox">${groups.map((g) => `<div class="perm-group"><h5>${esc(g)}</h5>${USERS.permissions.filter((p) => p.group === g).map((p) => `<label><input type="checkbox" name="perm" value="${p.key}" ${perms.has(p.key) ? 'checked' : ''} ${isSelf && p.key === 'users.manage' ? 'disabled' : ''}>${esc(p.label)}</label>`).join('')}</div>`).join('')}</div></div>
@@ -1973,7 +2109,7 @@ function userModal(id) {
   $('#uForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
-    const body = { full_name: f.get('full_name'), profile: f.get('profile'), sectors: f.getAll('sectors'), categories: f.getAll('categories'), permissions: checked() };
+    const body = { full_name: f.get('full_name'), profile: f.get('profile'), sectors: f.getAll('sectors'), categories: f.getAll('categories'), profession: f.get('profession') || '', view_categories: f.getAll('view_categories'), permissions: checked() };
     try {
       if (u) { body.active = isSelf ? true : f.get('active') === 'on'; await api(`/api/users/${u.id}`, { method: 'PUT', body: JSON.stringify(body) }); toast('Usuário atualizado.'); if (isSelf) { const me = await api('/api/auth/me'); S.user = me.user; startApp(me.user); } }
       else { body.username = f.get('username'); body.password = f.get('password'); const r = await post('/api/users', body); toast(`Usuário ${r.user.username} criado. Informe a senha provisória a ele.`); }
@@ -2158,8 +2294,12 @@ document.addEventListener('click', async (e) => {
       if (a === 'new-account') return newAccountModal();
       if (a === 'reload') return render();
       if (a === 'ref-search') return refSearchModal();
-      if (a === 'add-item') return addItemModal();
       if (a === 'missing') return missingModal();
+      if (a === 'keep-all-missing') {
+        const n = S.account.items.filter((x) => x.missing_in_last_pdf).length;
+        if (!(await confirmDialog('Manter todos os itens fora do último PDF', `${plural(n, 'item continua', 'itens continuam')} na conta e na auditoria. Depois disso a auditoria da conta pode ser concluída.`, 'Manter todos'))) return;
+        const r = await post(`/api/accounts/${S.account.account.id}/missing/keep-all`, {}); await render(); return toast(`${plural(r.kept, 'item mantido', 'itens mantidos')}.`);
+      }
       if (a === 'nc-new') return ncModal(id);
       if (a === 'modality') return modalityModal(id, act.dataset.cur);
       if (a === 'forward-all') { const r = await post('/api/ncs/forward-all', { account_id: id }); await render(); return toast(`${r.forwarded} NC(s) encaminhada(s) aos setores.`); }
@@ -2178,9 +2318,29 @@ document.addEventListener('click', async (e) => {
         if (!(await confirmDialog(`Auditar lançamentos ${k ? `de ${dayShort(k)}` : 'sem data'}`, `${plural(n, 'item pendente sem NC passa', 'itens pendentes sem NC passam')} a "Auditado". Os itens com NC seguem o fluxo da NC. Os outros dias não mudam.`, 'Auditar o dia'))) return;
         const r = await post(`/api/accounts/${S.account.account.id}/days/${k || 'sem-data'}/audit`, {}); await render(); return toast(`Lançamentos ${k ? `de ${dayShort(k)}` : 'sem data'} auditados: ${plural(r.checked, 'item', 'itens')}.`);
       }
+      if (a === 'sec-pick') {
+        const sec = act.dataset.sec, aid = S.account.account.id;
+        S.accSector = S.accSector.length === 1 && S.accSector[0] === sec ? [] : [sec]; S.selDay[aid] = act.dataset.day; S.expanded[aid]?.add(sec);
+        return await accountPage(S.account.account.attendance);
+      }
+      if (a === 'audit-sector') {
+        const acc = S.account, aid = acc.account.id, secs = JSON.parse(act.dataset.secs), oneDay = act.dataset.scope === 'day', k = act.dataset.day || '';
+        const mine = acc.items.filter((i) => secs.includes(secOf(i)) && (!oneDay || (i.item_date || '') === k) && i.item_status === 'Não auditado' && !i.nc_count);
+        if (!mine.length) return toast('Não há itens pendentes neste setor.', 'error');
+        const count = (arr, f) => arr.reduce((m, i) => m.set(f(i), (m.get(f(i)) || 0) + 1), new Map());
+        const lines = oneDay ? [...count(mine, secOf)].map(([s, n]) => `• ${s}: ${plural(n, 'item', 'itens')}`) : dayKeys(mine).map((x) => `• ${x ? dayShort(x) : 'Sem data'}: ${plural(mine.filter((i) => (i.item_date || '') === x).length, 'item', 'itens')}`);
+        const rest = oneDay ? pendSectors(acc, k).map(([s]) => s).filter((s) => !secs.includes(s)) : [];
+        const what = `${secsLabel(secs)}${oneDay ? ` ${k ? `de ${dayShort(k)}` : 'sem data'}` : ''}`;
+        if (!(await confirmDialog(`Auditar ${what}`, `${plural(mine.length, 'item pendente sem NC passa', 'itens pendentes sem NC passam')} a "Auditado"${oneDay ? '' : ', em todos os dias da conta'}:\n${lines.join('\n')}\n\nOs itens com NC seguem o fluxo da NC. ${rest.length ? `Não ${rest.length === 1 ? 'muda' : 'mudam'}: ${listAnd(rest)}.` : 'Os outros setores não mudam.'}`, oneDay ? 'Auditar só este filtro' : 'Auditar o setor'))) return;
+        const r = await post(`/api/accounts/${aid}/sectors/audit`, { sectors: secs, ...(oneDay ? { day: k || 'sem-data' } : {}) }); await render();
+        return toast(`${what}: ${plural(r.checked, 'item auditado', 'itens auditados')}.${oneDay && r.days_closed.length ? ' O dia ficou completo.' : ''}`, 'ok', { label: 'Desfazer', ms: 20000, run: async () => {
+          try { const u = await post(`/api/accounts/${aid}/sectors/undo`, { token: r.undo }); await render(); toast(`Auditoria desfeita: ${plural(u.reopened, 'item voltou', 'itens voltaram')} para pendente.`); } catch (x) { toast(x.message, 'error'); }
+        } });
+      }
       if (a === 'conclude') {
         const acc = S.account; const pend = acc.items.filter((i) => i.item_status === 'Não auditado' && !i.nc_count).length;
-        if (!(await confirmDialog('Auditar conta completa', `${pend} item(ns) pendente(s) sem NC, de todos os dias, passam a "Auditado". A conta sai da etapa 1 e volta só se chegarem itens novos.`, 'Auditar conta completa'))) return;
+        const filt = S.accSector?.length ? `ATENÇÃO: há filtro de setor ligado (${listAnd(S.accSector)}), mas esta ação audita TODOS os setores da conta. Para auditar só o filtro, use o botão do setor.\n\n` : '';
+        if (!(await confirmDialog('Auditar conta completa', `${filt}${pend} item(ns) pendente(s) sem NC, de todos os dias, passam a "Auditado". A conta sai da etapa 1 e volta só se chegarem itens novos.`, 'Auditar conta completa'))) return;
         const r = await post(`/api/accounts/${id}/conclude`, {}); await render(); return toast(`Auditoria concluída: ${r.checked} item(ns) auditado(s).`, 'ok', { label: 'Ir para A encaminhar', run: () => go('fluxo/encaminhar') });
       }
       if (a === 'delete-record') return deleteRecordModal(act.dataset.kind, id);
@@ -2211,6 +2371,7 @@ document.addEventListener('click', async (e) => {
       if (a === 'delete-account') return deleteAccountModal(id, act.dataset.att, act.dataset.patient);
       if (a === 'logout') return logout();
       if (a === 'change-password') return changePasswordScreen(false);
+      if (a === 'loose-names') return looseNamesModal();
       if (a === 'user-new') return userModal(null);
       if (a === 'user-edit') return userModal(id);
       if (a === 'user-reset') return resetPasswordModal(id);

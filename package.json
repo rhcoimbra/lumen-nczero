@@ -1,6 +1,6 @@
 {
   "name": "audit-med",
-  "version": "2.6.5",
+  "version": "2.7.4",
   "private": true,
   "description": "Lumen NC Zero - auditoria pré-faturamento de contas hospitalares",
   "engines": {

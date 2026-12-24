@@ -1,18 +1,22 @@
 'use strict';
 const { normalizeAttendance, parseNumber, round2, nowDb, toDbString, toIsoDate } = require('../util');
 const { QUEUES, ITEM_STATUS, NC_CLOSED, ACCOUNT, ph } = require('../domain');
-const { accountScope, mask } = require('../access');
+const { accountScope, ncScope, canSeeNc, mask } = require('../access');
 
 module.exports = function accountsRoutes(app, { h, d, err, auth }) {
   const { requirePerm } = auth;
   const LIVE = "a.deleted_at=''";
+  const NO_SECTOR = 'Setor não informado';
   const ACCOUNT_COLS = `a.*,
+    COALESCE((SELECT u.full_name FROM users u WHERE u.id=a.last_import_by_id), NULLIF(a.last_import_by,'')) last_import_by_name,
     (SELECT COUNT(*) FROM account_items i WHERE i.account_id=a.id) items_total,
     (SELECT COUNT(*) FROM account_items i WHERE i.account_id=a.id AND i.item_status<>'Não auditado') items_audited,
     (SELECT COUNT(*) FROM account_items i WHERE i.account_id=a.id AND i.item_status='Não auditado') items_pending,
     (SELECT MAX(i.created_at) FROM account_items i WHERE i.account_id=a.id AND i.item_status='Não auditado') pending_since,
     (SELECT COUNT(*) FROM account_items i WHERE i.account_id=a.id AND i.missing_in_last_pdf=1) items_missing,
-    (SELECT COUNT(*) FROM account_items i JOIN account_days ad ON ad.account_id=i.account_id AND ad.day=i.item_date WHERE i.account_id=a.id AND i.source='pdf' AND i.item_status='Não auditado' AND i.created_at>ad.audited_at) retro_items,
+    (SELECT COUNT(*) FROM account_items i WHERE i.account_id=a.id AND i.source='pdf' AND i.item_status='Não auditado' AND (
+      EXISTS(SELECT 1 FROM account_days ad WHERE ad.account_id=i.account_id AND ad.day=i.item_date AND i.created_at>ad.audited_at)
+      OR EXISTS(SELECT 1 FROM account_day_sectors sd WHERE sd.account_id=i.account_id AND sd.day=i.item_date AND sd.sector=COALESCE(NULLIF(TRIM(i.usage_sector),''),'${NO_SECTOR}') AND i.created_at>sd.audited_at))) retro_items,
     (SELECT COUNT(*) FROM nonconformities n WHERE n.account_id=a.id AND n.status NOT IN (${ph(NC_CLOSED)})) nc_open,
     (SELECT COUNT(*) FROM nonconformities n WHERE n.account_id=a.id AND n.clock_phase='setor' AND n.due_at<>'' AND n.due_at<?) nc_overdue,
     (SELECT COUNT(*) FROM nonconformities n WHERE n.account_id=a.id AND n.status='Aberta') nc_unsent`;
@@ -49,9 +53,17 @@ module.exports = function accountsRoutes(app, { h, d, err, auth }) {
     if (qq.stay === 'internado') where.push("a.discharge_date=''");
     if (qq.stay === 'alta') where.push("a.discharge_date<>''");
     if (qq.usage_sector) { where.push('EXISTS(SELECT 1 FROM account_items i WHERE i.account_id=a.id AND i.usage_sector=?)'); params.push(String(qq.usage_sector)); }
-    if (qq.auditor) { where.push('EXISTS(SELECT 1 FROM nonconformities n WHERE n.account_id=a.id AND n.created_by=?)'); params.push(String(qq.auditor)); }
+    const AUD = "COALESCE((SELECT u.full_name FROM users u WHERE u.id=n.created_by_id), n.created_by)";
+    if (qq.auditor) { where.push(`EXISTS(SELECT 1 FROM nonconformities n WHERE n.account_id=a.id AND ${AUD}=?)`); params.push(String(qq.auditor)); }
+    const IMP = "COALESCE((SELECT u.full_name FROM users u WHERE u.id=a.last_import_by_id), NULLIF(a.last_import_by,''))";
+    if (qq.import_by === '__none') where.push(`${IMP} IS NULL`);
+    else if (qq.import_by) { where.push(`${IMP}=?`); params.push(String(qq.import_by)); }
+    // 2.7.0: ordem escolhida pelo cabeçalho da lista (padrão: mais recentemente atualizadas).
+    const SORTS = { patient: 'a.patient COLLATE NOCASE', attendance: 'CAST(a.attendance AS INTEGER)', insurer: 'a.insurer COLLATE NOCASE', admission: "NULLIF(a.admission_date,'')", discharge: "NULLIF(a.discharge_date,'')", total: 'a.total_billed', imported: 'a.last_import_at', progress: 'CASE WHEN items_total=0 THEN 0 ELSE 1.0*items_audited/items_total END', updated: 'a.updated_at' };
+    const dirSql = req.query.dir === 'asc' ? 'ASC' : 'DESC';
+    const orderSql = SORTS[req.query.sort] ? `${SORTS[req.query.sort]} ${dirSql}, a.id DESC` : 'a.updated_at DESC, a.id DESC';
     const limit = Math.min(1000, Math.max(1, Number(req.query.limit) || 300));
-    res.json(mask(req.user, h.all(`SELECT ${ACCOUNT_COLS} FROM accounts a WHERE ${where.join(' AND ')} ORDER BY a.updated_at DESC, a.id DESC LIMIT ${limit}`, ...colParams(), ...params)));
+    res.json(mask(req.user, h.all(`SELECT ${ACCOUNT_COLS} FROM accounts a WHERE ${where.join(' AND ')} ORDER BY ${orderSql} LIMIT ${limit}`, ...colParams(), ...params)));
   });
 
   app.get('/api/accounts-facets', requirePerm('view.all'), (req, res) => {
@@ -59,7 +71,8 @@ module.exports = function accountsRoutes(app, { h, d, err, auth }) {
     res.json({
       insurer: col("SELECT DISTINCT insurer v FROM accounts WHERE deleted_at='' ORDER BY 1"),
       usage_sector: col("SELECT DISTINCT i.usage_sector v FROM account_items i JOIN accounts a ON a.id=i.account_id WHERE a.deleted_at='' ORDER BY 1"),
-      auditor: col("SELECT DISTINCT n.created_by v FROM nonconformities n JOIN accounts a ON a.id=n.account_id WHERE a.deleted_at='' ORDER BY 1"),
+      auditor: col("SELECT DISTINCT COALESCE((SELECT u.full_name FROM users u WHERE u.id=n.created_by_id), n.created_by) v FROM nonconformities n JOIN accounts a ON a.id=n.account_id WHERE a.deleted_at='' ORDER BY 1"),
+      import_by: col("SELECT DISTINCT COALESCE((SELECT u.full_name FROM users u WHERE u.id=a.last_import_by_id), NULLIF(a.last_import_by,'')) v FROM accounts a WHERE a.deleted_at='' ORDER BY 1"),
     });
   });
 
@@ -79,7 +92,7 @@ module.exports = function accountsRoutes(app, { h, d, err, auth }) {
     const out = {};
     out.accounts = h.get(`SELECT COUNT(*) n FROM accounts a WHERE ${LIVE} AND ${sc.sql}`, ...sc.params).n;
     out.items_pending = req.user.permissions.includes('view.all') ? h.get("SELECT COUNT(*) n FROM account_items i JOIN accounts a ON a.id=i.account_id WHERE a.deleted_at='' AND i.item_status='Não auditado'").n : null;
-    const ns = req.user.permissions.includes('view.all') ? { sql: '1=1', params: [] } : { sql: req.user.sectors.length ? `n.status<>'Aberta' AND n.sector IN (${ph(req.user.sectors)})` : '1=0', params: req.user.sectors };
+    const ns = ncScope(req.user, 'n');
     const openNc = `n.status NOT IN ('Resolvida','Encerrada como glosa') AND n.account_id IN (SELECT id FROM accounts WHERE deleted_at='')`;
     out.pending = h.get(`SELECT COUNT(*) n FROM nonconformities n WHERE ${openNc} AND ${ns.sql}`, ...ns.params).n;
     out.missing = h.get(`SELECT COUNT(*) n FROM nonconformities n WHERE ${openNc} AND n.occurrence_type='cobranca_ausente' AND ${ns.sql}`, ...ns.params).n;
@@ -120,14 +133,15 @@ module.exports = function accountsRoutes(app, { h, d, err, auth }) {
     if (!a) return err(res, 404, `Atendimento ${req.params.attendance} não encontrado.`);
     const items = h.all("SELECT ai.*,g.name group_name,COALESCE(NULLIF(g.product_type,''),'Outros') product_type,"+'ri.name reference_name,(SELECT COUNT(*) FROM nonconformities n WHERE n.account_item_id=ai.id) nc_count FROM account_items ai LEFT JOIN groups_catalog g ON g.id=ai.group_id LEFT JOIN reference_items ri ON ri.id=ai.reference_item_id WHERE ai.account_id=? ORDER BY ai.id', a.id);
     let ncs = h.all('SELECT n.*,ai.description item_description,g.name group_name,ri.name reference_item_name FROM nonconformities n LEFT JOIN account_items ai ON ai.id=n.account_item_id LEFT JOIN groups_catalog g ON g.id=n.group_id LEFT JOIN reference_items ri ON ri.id=n.reference_item_id WHERE n.account_id=? ORDER BY n.id DESC', a.id);
-    if (!req.user.permissions.includes('view.all')) ncs = ncs.filter((n) => n.status !== 'Aberta' && req.user.sectors.includes(n.sector));
+    if (!req.user.permissions.includes('view.all')) ncs = ncs.filter((n) => canSeeNc(req.user, n));
     const events = req.user.permissions.includes('view.all') ? h.all(`SELECT * FROM audit_events WHERE (entity_type='account' AND entity_id=?)
       OR (entity_type='account_item' AND entity_id IN (SELECT id FROM account_items WHERE account_id=?))
       OR (entity_type='nc' AND entity_id IN (SELECT id FROM nonconformities WHERE account_id=?)) ORDER BY id DESC LIMIT 200`, a.id, a.id, a.id) : [];
     const pend = new Set(h.all("SELECT target_id FROM deletion_requests WHERE kind='nc' AND status='Pendente' AND account_id=?", a.id).map((r) => r.target_id));
     ncs = ncs.map((n) => ({ ...n, pending_deletion: pend.has(n.id) }));
     const days = h.all('SELECT day,audited_at,audited_by FROM account_days WHERE account_id=?', a.id);
-    res.json(mask(req.user, { account: a, items, ncs, events, days }));
+    const day_sectors = h.all('SELECT day,sector,audited_at,audited_by FROM account_day_sectors WHERE account_id=?', a.id);
+    res.json(mask(req.user, { account: a, items, ncs, events, days, day_sectors }));
   });
 
   app.post('/api/accounts', requirePerm('accounts.manage'), (req, res) => {
@@ -232,6 +246,20 @@ module.exports = function accountsRoutes(app, { h, d, err, auth }) {
     res.json({ ok: true, changed: n, type });
   });
 
+  /** 2.6.6: mantém de uma vez todos os itens que ficaram fora do último PDF desta conta. */
+  app.post('/api/accounts/:id/missing/keep-all', requirePerm('audit.items'), (req, res) => {
+    const acc = h.get("SELECT id,attendance FROM accounts WHERE id=? AND deleted_at=''", Number(req.params.id));
+    if (!acc) return err(res, 404, 'Conta não encontrada.');
+    const kept = h.tx(() => {
+      const r = h.run('UPDATE account_items SET missing_in_last_pdf=0 WHERE account_id=? AND missing_in_last_pdf=1', acc.id);
+      const n = Number(r.changes || 0);
+      if (n) d.log('account', acc.id, 'Itens mantidos de uma vez (não constam no último PDF)', `${n} item(ns) mantido(s) por ${req.user.full_name}`);
+      return n;
+    });
+    d.recomputeAccount(acc.id);
+    res.json({ ok: true, kept });
+  });
+
   app.post('/api/account-items/:id/missing', requirePerm('audit.items'), (req, res) => {
     const it = h.get("SELECT ai.*,a.attendance FROM account_items ai JOIN accounts a ON a.id=ai.account_id WHERE ai.id=? AND a.deleted_at='' AND ai.missing_in_last_pdf=1", Number(req.params.id));
     if (!it) return err(res, 404, 'Item não encontrado entre os que ficaram fora do último PDF.');
@@ -289,6 +317,78 @@ module.exports = function accountsRoutes(app, { h, d, err, auth }) {
       d.recomputeAccount(a.id);
     });
     res.json({ ok: true, day, checked: rows.length });
+  });
+
+  /**
+   * 2.7.4: audita só os setores de uso escolhidos, em um dia (day) ou em todos os dias da conta (sem day).
+   * O dia só é registrado como auditado quando nenhum setor dele tem mais item pendente.
+   */
+  const secName = (v) => String(v || '').trim() || NO_SECTOR;
+  const undoable = new Map(); // desfazer: disponível por alguns minutos, só para quem auditou
+  const UNDO_MS = 10 * 60000;
+  app.post('/api/accounts/:id/sectors/audit', requirePerm('audit.items'), (req, res) => {
+    const a = liveAccount(req.params.id);
+    if (!a) return err(res, 404, 'Conta não encontrada.');
+    const raw = Array.isArray(req.body?.sectors) ? req.body.sectors : [];
+    const sectors = [...new Set(raw.map(secName))];
+    if (!sectors.length) return err(res, 400, 'Escolha ao menos um setor.');
+    const oneDay = req.body?.day !== undefined && req.body?.day !== null;
+    const day = oneDay ? (req.body.day === 'sem-data' ? '' : String(req.body.day)) : null;
+    if (oneDay && day && !/^\d{4}-\d{2}-\d{2}$/.test(day)) return err(res, 400, 'Data inválida.');
+    const inScope = h.all('SELECT id,item_date,usage_sector,item_status,missing_in_last_pdf,(SELECT COUNT(*) FROM nonconformities n WHERE n.account_item_id=ai.id) ncs FROM account_items ai WHERE account_id=?', a.id)
+      .map((i) => ({ ...i, day: i.item_date || '', sector: secName(i.usage_sector) }))
+      .filter((i) => sectors.includes(i.sector) && (!oneDay || i.day === day));
+    const where = `${sectors.join(', ')}${oneDay ? ` em ${dayLabel(day)}` : ''}`;
+    if (!inScope.length) return err(res, 400, `Não há lançamentos de ${where} nesta conta.`);
+    const missing = inScope.filter((i) => i.missing_in_last_pdf).length;
+    if (missing) return err(res, 400, `Antes de auditar ${where}, decida o que fazer com ${missing === 1 ? 'o item que não veio' : `os ${missing} itens que não vieram`} no último PDF (manter ou remover).`);
+    const rows = inScope.filter((i) => i.item_status === 'Não auditado' && !i.ncs);
+    if (!rows.length) return err(res, 400, `Não há itens pendentes de ${where}.`);
+    const marks = [...new Map(inScope.map((i) => [`${i.day}|${i.sector}`, { day: i.day, sector: i.sector }])).values()];
+    const days = [...new Set(marks.map((m) => m.day))];
+    const t = nowDb(), who = req.user.full_name;
+    const prev = {
+      sectors: marks.map((m) => ({ ...m, old: h.get('SELECT audited_at,audited_by FROM account_day_sectors WHERE account_id=? AND day=? AND sector=?', a.id, m.day, m.sector) || null })),
+      days: days.map((k) => ({ day: k, old: h.get('SELECT audited_at,audited_by FROM account_days WHERE account_id=? AND day=?', a.id, k) || null })),
+    };
+    let closed = [];
+    h.tx(() => {
+      for (const r of rows) h.run("UPDATE account_items SET item_status='Auditado sem NC' WHERE id=?", r.id);
+      for (const m of marks) h.run('INSERT INTO account_day_sectors(account_id,day,sector,audited_at,audited_by) VALUES(?,?,?,?,?) ON CONFLICT(account_id,day,sector) DO UPDATE SET audited_at=excluded.audited_at,audited_by=excluded.audited_by', a.id, m.day, m.sector, t, who);
+      closed = days.filter((k) => !h.get("SELECT COUNT(*) n FROM account_items WHERE account_id=? AND COALESCE(item_date,'')=? AND item_status='Não auditado'", a.id, k).n);
+      markDays(a.id, closed, who);
+      // A quantidade vem primeiro: o indicador de eficiência lê o número de itens deste texto.
+      d.log('account', a.id, 'Setor auditado', `${rows.length} item(ns) sem NC marcados como auditados · ${sectors.join(', ')} · ${days.sort().map(dayLabel).join(', ')}`);
+      d.recomputeAccount(a.id);
+    });
+    const now = Date.now();
+    for (const [k, v] of undoable) if (v.until < now) undoable.delete(k);
+    const token = require('node:crypto').randomUUID();
+    undoable.set(token, { until: now + UNDO_MS, account: a.id, user: req.user.id, ids: rows.map((r) => r.id), prev, closed, at: h.get('SELECT audited_at t FROM account_day_sectors WHERE account_id=? AND day=? AND sector=?', a.id, marks[0].day, marks[0].sector).t, sectors, days });
+    res.json({ ok: true, checked: rows.length, sectors, days, days_closed: closed, undo: token });
+  });
+  /** Desfaz a última auditoria por setor: os itens voltam a pendentes, menos os que ganharam NC depois. */
+  app.post('/api/accounts/:id/sectors/undo', requirePerm('audit.items'), (req, res) => {
+    const a = liveAccount(req.params.id), u = undoable.get(String(req.body?.token || ''));
+    if (!a) return err(res, 404, 'Conta não encontrada.');
+    if (!u || u.account !== a.id || u.user !== req.user.id || u.until < Date.now()) return err(res, 400, 'Não dá mais para desfazer esta auditoria. Volte os itens para pendente um a um.');
+    undoable.delete(String(req.body.token));
+    let back = 0;
+    h.tx(() => {
+      for (const id of u.ids) back += Number(h.run("UPDATE account_items SET item_status='Não auditado' WHERE id=? AND item_status='Auditado sem NC' AND NOT EXISTS(SELECT 1 FROM nonconformities n WHERE n.account_item_id=account_items.id)", id).changes);
+      // Só mexe no registro se ninguém auditou de novo depois.
+      for (const m of u.prev.sectors) {
+        if (m.old) h.run('UPDATE account_day_sectors SET audited_at=?,audited_by=? WHERE account_id=? AND day=? AND sector=? AND audited_at=?', m.old.audited_at, m.old.audited_by, a.id, m.day, m.sector, u.at);
+        else h.run('DELETE FROM account_day_sectors WHERE account_id=? AND day=? AND sector=? AND audited_at=?', a.id, m.day, m.sector, u.at);
+      }
+      for (const m of u.prev.days.filter((x) => u.closed.includes(x.day))) {
+        if (m.old) h.run('UPDATE account_days SET audited_at=?,audited_by=? WHERE account_id=? AND day=?', m.old.audited_at, m.old.audited_by, a.id, m.day);
+        else h.run('DELETE FROM account_days WHERE account_id=? AND day=?', a.id, m.day);
+      }
+      d.log('account', a.id, 'Auditoria do setor desfeita', `${back} item(ns) voltaram a pendentes · ${u.sectors.join(', ')} · ${u.days.map(dayLabel).join(', ')}`);
+      d.recomputeAccount(a.id);
+    });
+    res.json({ ok: true, reopened: back });
   });
 
   // ---------- Lista de trabalho: itens a auditar ----------

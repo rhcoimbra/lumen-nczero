@@ -1,0 +1,5 @@
+Lumen NC Zero 2.7.4 — atualização do banco em 2026-12-24T16:17:52.717Z
+Backup prévio: C:\Lumen_NC_Zero\data\backups\audit_med_2026-12-24_13-17-52_antes-atualizacao.db
+
+Migração 21: v2.7.4: auditoria registrada por dia e setor de uso
+  - A auditoria passa a poder ser registrada por dia e setor; os dias já auditados continuam como estão

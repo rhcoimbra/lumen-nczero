@@ -88,8 +88,11 @@ module.exports = function importRoutes(app, { h, d, err, uploadsDir, auth, catal
     const missing = existing.filter((r) => !matched.has(r.import_key));
     // Dias com lançamentos novos; "retroativo" = dia que já tinha sido auditado.
     const audited = new Map(h.all('SELECT day,audited_at,audited_by FROM account_days WHERE account_id=?', accountId).map((r) => [r.day, r]));
+    // 2.7.4: ou o setor do item já tinha sido auditado naquele dia.
+    const secStd = (v) => { const raw = String(v || '').trim(); return (raw && catalog.findSector(raw)?.standard_name) || raw || 'Setor não informado'; };
+    const secAud = new Set(h.all('SELECT day,sector FROM account_day_sectors WHERE account_id=?', accountId).map((r) => `${r.day}|${r.sector}`));
     const days = {};
-    for (const it of fresh) { const k = it.item_date || ''; const o = days[k] || (days[k] = { day: k, items: 0, value: 0, retro: audited.has(k), audited_at: audited.get(k)?.audited_at || '' }); o.items++; o.value = round2(o.value + (it.line_total || 0)); }
+    for (const it of fresh) { const k = it.item_date || ''; const o = days[k] || (days[k] = { day: k, items: 0, value: 0, retro: audited.has(k), audited_at: audited.get(k)?.audited_at || '' }); o.items++; o.value = round2(o.value + (it.line_total || 0)); if (secAud.has(`${k}|${secStd(it.usage_sector)}`)) o.retro = true; }
     return { keys, fresh, missing, relink, kept: items.length - fresh.length, days_new: Object.values(days).sort((a, b) => (b.day || '').localeCompare(a.day || '')) };
   }
   /** 2.4: PDF (modelo antigo ou novo) ou CSV da consulta; separa materiais e medicamentos quando vêm juntos. */
@@ -167,8 +170,8 @@ module.exports = function importRoutes(app, { h, d, err, uploadsDir, auth, catal
             h.run('UPDATE account_items SET missing_in_last_pdf=? WHERE id=?', incoming.has(r.import_key) ? 0 : 1, r.id);
           h.run(`UPDATE accounts SET source_file=?,last_import_at=?,guide_number=CASE WHEN ?<>'' THEN ? ELSE guide_number END,
             discharge_date=CASE WHEN ?<>'' THEN ? ELSE discharge_date END,admission_date=CASE WHEN admission_date='' THEN ? ELSE admission_date END,
-            insurer=CASE WHEN insurer='' THEN ? ELSE insurer END,account_type=CASE WHEN account_type='' THEN ? ELSE account_type END,modality=CASE WHEN ?<>'' THEN ? ELSE modality END,updated_at=? WHERE id=?`,
-            saved, t, m.guide_number || '', m.guide_number || '', m.discharge_date || '', m.discharge_date || '', m.admission_date || '', m.insurer || '', m.account_type || '', modality || '', modality || '', t, ex.id);
+            insurer=CASE WHEN insurer='' THEN ? ELSE insurer END,account_type=CASE WHEN account_type='' THEN ? ELSE account_type END,modality=CASE WHEN ?<>'' THEN ? ELSE modality END,updated_at=?,last_import_by=?,last_import_by_id=? WHERE id=?`,
+            saved, t, m.guide_number || '', m.guide_number || '', m.discharge_date || '', m.discharge_date || '', m.admission_date || '', m.insurer || '', m.account_type || '', modality || '', modality || '', t, req.user.full_name, req.user.id, ex.id);
           if (modality && modality !== ex.modality) d.log('account', ex.id, 'Modalidade da conta definida', `${ex.modality || 'Não informada'} → ${modality}`);
           const before = ex.total_billed;
           d.recalcTotal(ex.id);
@@ -184,8 +187,8 @@ module.exports = function importRoutes(app, { h, d, err, uploadsDir, auth, catal
       const picked = p.items.map((it, i) => ({ it, key: keys[i] })).filter((x) => wanted(x.it));
       if (!picked.length) return err(res, 400, 'Nenhum item do PDF pertence aos tipos marcados.');
       const id = h.tx(() => {
-        const r = h.run('INSERT INTO accounts(attendance,attendance_raw,guide_number,patient,insurer,account_type,modality,admission_date,discharge_date,total_billed,audit_status,source,source_file,last_import_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-          m.attendance, m.attendance_raw || m.attendance, m.guide_number || '', m.patient, m.insurer, m.account_type, modality, m.admission_date, m.discharge_date, round2(m.total_billed), ACCOUNT.WAITING, isCsv ? 'csv' : 'pdf', saved, t, t, t);
+        const r = h.run('INSERT INTO accounts(attendance,attendance_raw,guide_number,patient,insurer,account_type,modality,admission_date,discharge_date,total_billed,audit_status,source,source_file,last_import_at,created_at,updated_at,imported_by,imported_by_id,last_import_by,last_import_by_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+          m.attendance, m.attendance_raw || m.attendance, m.guide_number || '', m.patient, m.insurer, m.account_type, modality, m.admission_date, m.discharge_date, round2(m.total_billed), ACCOUNT.WAITING, isCsv ? 'csv' : 'pdf', saved, t, t, t, req.user.full_name, req.user.id, req.user.full_name, req.user.id);
         const accountId = Number(r.lastInsertRowid);
         picked.forEach((x) => insertItem(accountId, x.it, x.key));
         h.run('UPDATE accounts SET import_types=?,import_types_all=? WHERE id=?', JSON.stringify(chosen), JSON.stringify(allTypes), accountId);
@@ -222,8 +225,8 @@ module.exports = function importRoutes(app, { h, d, err, uploadsDir, auth, catal
             if (a && a.deleted_at) by[attendance] = { trash: true };
             else if (a) by[attendance] = { id: a.id };
             else {
-              const r = h.run('INSERT INTO accounts(attendance,attendance_raw,patient,insurer,account_type,modality,admission_date,discharge_date,audit_status,source,last_import_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                attendance, raw, patient, row[m.insurer] || '', row[m.account_type] || '', modality, toIsoDate(row[m.admission_date]) || row[m.admission_date] || '', toIsoDate(row[m.discharge_date]) || row[m.discharge_date] || '', ACCOUNT.WAITING, 'excel', t, t, t);
+              const r = h.run('INSERT INTO accounts(attendance,attendance_raw,patient,insurer,account_type,modality,admission_date,discharge_date,audit_status,source,last_import_at,created_at,updated_at,imported_by,imported_by_id,last_import_by,last_import_by_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                attendance, raw, patient, row[m.insurer] || '', row[m.account_type] || '', modality, toIsoDate(row[m.admission_date]) || row[m.admission_date] || '', toIsoDate(row[m.discharge_date]) || row[m.discharge_date] || '', ACCOUNT.WAITING, 'excel', t, t, t, req.user.full_name, req.user.id, req.user.full_name, req.user.id);
               by[attendance] = { id: Number(r.lastInsertRowid) };
               imported++;
             }
